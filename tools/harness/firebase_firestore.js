@@ -13,7 +13,7 @@ export function deleteField(){ return DEL; }
 export function serverTimestamp(){ return {__ts:true, toDate(){ return new Date(); }}; }
 export function arrayUnion(...a){ return {__arrayUnion:a}; }
 export function getFirestore(){ return {}; }
-export function doc(db,col,id){ return {col,id}; }
+export function doc(db,...p){ return {col:p.slice(0,-1).join('/'), id:p[p.length-1]}; } // rutas anidadas: 'spaces/sp-x/shared' + 'library'
 export function collection(db,col){ return {col}; }
 export function query(c){ return c; } export function where(){return null;} export function orderBy(){return null;}
 function snap(ref, data){ return { id:ref.id, exists:()=>data!==undefined, data:()=>data===undefined?undefined:JSON.parse(JSON.stringify(data)) }; }

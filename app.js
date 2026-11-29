@@ -1271,7 +1271,6 @@ onAuthStateChanged(auth, async (user) => {
   const pRef = doc(db, 'personal', user.uid);
   const P = {
     personal: pre(getDoc(pRef)),
-    branding: loadBranding(),
     library: pre(getDoc(doc(db, 'shared', 'library'))),
     teams: S.isAdmin ? pre(getDocs(collection(db, 'teams'))) : null, // los demás, cuando se sepa su espacio
     routines: S.isAdmin ? pre(getDocs(collection(db, 'routines'))) : null,
@@ -1297,6 +1296,8 @@ onAuthStateChanged(auth, async (user) => {
   }
   // Paso 5: fuera del fundador, cada uno lista solo los equipos de su espacio (lo exigen las reglas)
   if (!P.teams) P.teams = S.userData.spaceId ? pre(getDocs(spaceCol('teams'))) : Promise.resolve({docs: []});
+  P.branding = loadBranding(); // la portada es la del espacio de cada uno (paso 6)
+  P.ownLib = !isFounder() && mySpaceId() ? pre(getDoc(spaceDoc('library'))) : null;
   S.spaceRole = S.userData.spaceRole || (S.isAdmin ? 'owner' : 'athlete');
   // Acceso pausado (el profe archivó su equipo): no se carga nada más; las reglas de
   // Firestore igual le niegan sus datos, esto solo le explica qué pasa.
@@ -1401,7 +1402,7 @@ onAuthStateChanged(auth, async (user) => {
       const sd = sharedSnap.data();
       if (sd.library) S.library = sd.library;
       if (sd.videos) S.videos = sd.videos;
-    } else if (S.isAdmin && pSnap.exists()) {
+    } else if (isFounder() && pSnap.exists()) {
       // Migración única: si el admin todavía tiene biblioteca/videos viejos en
       // su documento personal (de antes de este cambio), los copiamos al
       // documento compartido para no perder lo ya cargado.
@@ -1413,6 +1414,12 @@ onAuthStateChanged(auth, async (user) => {
       }
     }
   } catch(e) { console.error('Error cargando biblioteca/videos compartidos', e); }
+  // Paso 6: lo de arriba es la base (la del fundador); se suma lo que agregó el profe de este espacio.
+  S._libBaseIds = new Set((S.library||[]).map(e => e.id)); S._baseVideos = {...(S.videos||{})};
+  try {
+    const o = P.ownLib ? await P.ownLib : null;
+    if (o?.exists()) { const od = o.data(); S.library = [...(S.library||[]), ...(od.library||[])]; S.videos = {...(S.videos||{}), ...(od.videos||{})}; }
+  } catch(e) { console.error('Biblioteca del espacio', e); }
 
   // Equipos: los necesita el admin para todo, y también cualquier atleta
   // durante el onboarding (para elegir a qué equipo pertenece de una lista
@@ -1855,8 +1862,10 @@ async function _doSaveToFirestore() {
     if (S.isAdmin) {
       // Admin saves their own personal blocks
       dataToSave.blocks = S.blocks;
-      // Biblioteca y videos son compartidos — van a su propio documento, no al personal
-      await withTimeout(setDoc(doc(db, 'shared', 'library'), { library: S.library, videos: S.videos }, { merge: true }), SAVE_TIMEOUT_MS);
+      // Biblioteca y videos van a su propio documento: la del fundador es la base de todos;
+      // cada profe guarda solo lo suyo en su espacio (paso 6).
+      if (isFounder()) await withTimeout(setDoc(doc(db, 'shared', 'library'), { library: S.library, videos: S.videos }, { merge: true }), SAVE_TIMEOUT_MS);
+      else if (mySpaceId()) await withTimeout(setDoc(spaceDoc('library'), ownLibraryDoc()), SAVE_TIMEOUT_MS);
     }
     await withTimeout(updateDocSafe(doc(db, 'personal', S.user.uid), dataToSave, fpEntries), SAVE_TIMEOUT_MS);
     // Éxito: se descuenta SOLO lo que este guardado mandó.
@@ -2512,10 +2521,13 @@ function renderOnboardingStep2(d) {
     ? `<select class="auth-inp" style="margin:0" onchange="setOnboardingField('position',this.value);renderMain()"><option value="">Seleccionar...</option>${po.map(p=>`<option value="${p}" ${d.position===p?'selected':''}>${p}</option>`).join('')}</select>`
     : `<input class="auth-inp" style="margin:0" type="text" value="${escHtml(d.position||'')}" oninput="setOnboardingField('position',this.value)" onblur="renderMain()" placeholder="Ej: Base, Alero...">`}</div>`; };
   let html = `<div class="wellness-card ob-card">
-    <div class="wellness-title">${!inv ? 'Código de invitación' : inv.type==='team' ? 'Tu equipo' : 'Tu entrenador'}</div>
+    <div class="wellness-title">${!inv ? 'Código de invitación' : inv.type==='team' ? 'Tu equipo' : isRoleInvite(inv) ? 'Tu cuenta de entrenador' : 'Tu entrenador'}</div>
     <div style="padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px">`;
   if(!inv) html += `<div><div class="ob-code"><input class="auth-inp" id="ob-code" aria-label="Código de invitación" style="margin:0" value="${escHtml(d.inviteCode||'')}" placeholder="Ej: EDLP-7Q4K" autocapitalize="characters" autocomplete="off" onkeydown="if(event.key==='Enter')lookupInviteCode()"><button class="abtn abtn-p" onclick="lookupInviteCode()">Buscar</button></div>
       ${d.inviteErr ? `<div class="ob-err" role="alert">${escHtml(d.inviteErr)}</div>` : ''}</div>`;
+  else if(isRoleInvite(inv)) html += `<div class="ob-team"><span class="inv-av" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M7 10.5V16c0 1.5 2.2 3 5 3s5-1.5 5-3v-5.5"/></svg></span><div class="ob-team-n">${inv.type==='coach'
+      ? `<small>Te sumás como</small><b>Entrenador</b><span>Con tu propio espacio</span>`
+      : `<small>Te sumás al staff de</small><b>${escHtml(inv.coachName || 'tu entrenador')}</b><span>Ayudante</span>`}</div><button class="inv-txt" onclick="clearInviteTeam()">Cambiar</button></div>`;
   else if(inv.type==='team') html += `<div class="ob-team">${teamCrestHtml(t, 52)}<div class="ob-team-n"><small>Te sumás a</small><b>${escHtml(t.name||'')}</b><span>${escHtml([canonicalSport(t.sport||''), t.category].filter(Boolean).join(' · '))}</span></div><button class="inv-txt" onclick="clearInviteTeam()">Cambiar</button></div>${posField(t.sport||'')}`;
   else html += `<div class="ob-team"><span class="inv-av" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><div class="ob-team-n"><small>Te invitó</small><b>${escHtml(inv.coachName || 'Tu entrenador')}</b><span>Atleta individual</span></div><button class="inv-txt" onclick="clearInviteTeam()">Cambiar</button></div>
       <div><label class="eval-lbl">Deporte</label><select class="auth-inp" style="margin:0" onchange="setOnboardingField('sport',onSportSelect(this));setOnboardingField('position','');renderMain()">${sportOptionsHtml(d.sport)}</select></div>
@@ -2525,7 +2537,7 @@ function renderOnboardingStep2(d) {
   const canContinue = inviteStepOk(d);
   html += `<div class="ob-nav">
     <button class="abtn ob-back" onclick="onboardingPrev()">Atrás</button>
-    <button class="wellness-submit" ${canContinue?'':'disabled'} onclick="onboardingNext()">Continuar</button>
+    <button class="wellness-submit" ${canContinue?'':'disabled'} onclick="onboardingNext()">${isRoleInvite(inv) ? 'Entrar como entrenador' : 'Continuar'}</button>
   </div></div>`;
   return html;
 }
@@ -2575,7 +2587,8 @@ window.setOnboardingField = setOnboardingField;
 // por código (las reglas no dejan listarlos ni leer uno vencido), así nadie ve los equipos de otros.
 // El link es <app>/?equipo=CÓDIGO.
 const normInviteCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0, 16);
-const inviteStepOk = d => d.invite?.type==='team' ? !!(d.inviteTeam && d.position) : d.invite ? !!(d.sport && d.position) : false;
+const isRoleInvite = inv => inv?.type==='coach' || inv?.type==='staff';
+const inviteStepOk = d => isRoleInvite(d.invite) ? true : d.invite?.type==='team' ? !!(d.inviteTeam && d.position) : d.invite ? !!(d.sport && d.position) : false;
 async function lookupInviteCode(code) {
   const d = S.onboardingData; if(!d) return;
   code = normInviteCode(code ?? document.getElementById('ob-code')?.value);
@@ -2585,7 +2598,10 @@ async function lookupInviteCode(code) {
       const snap = await getDoc(doc(db, 'invites', code));
       const inv = snap.exists() ? snap.data() : null;
       if(!inv || !(inv.expiresAt > Date.now())) throw new Error('none');
-      if(inv.type==='athlete') {
+      if(inv.type==='coach' || inv.type==='staff') { // paso 6: entra como entrenador (espacio nuevo) o como ayudante
+        if(inv.usedBy) throw new Error('used');
+        Object.assign(d, {invite: {code, ...inv}, athleteType: ''});
+      } else if(inv.type==='athlete') {
         if(inv.usedBy) throw new Error('used');
         Object.assign(d, {invite: {code, ...inv}, athleteType: 'individual', sport: d.sport || inv.sport || ''});
       } else {
@@ -2605,6 +2621,7 @@ function clearInviteTeam() {
   renderMain();
 }
 window.lookupInviteCode = lookupInviteCode; window.clearInviteTeam = clearInviteTeam; window.normInviteCode = normInviteCode;
+window.renderOnboardingStep2 = renderOnboardingStep2; window.inviteStepOk = inviteStepOk; // las usa el testing
 // El link de invitación se guarda al abrir la app (antes de registrarse) y se limpia de la barra.
 try { const c = new URLSearchParams(location.search).get('equipo'); if(c) { localStorage.setItem('gm-invite', normInviteCode(c)); history.replaceState(history.state, '', location.pathname); } } catch(e) {}
 
@@ -2614,6 +2631,7 @@ function onboardingNext() {
     showToast('Completá todos los campos'); return;
   }
   if (S.onboardingStep === 2 && !inviteStepOk(d)) { showToast('Completá los datos de tu perfil'); return; }
+  if (S.onboardingStep === 2 && isRoleInvite(d.invite)) { finishOnboarding(); return; } // el profe no carga molestias: entra directo
   S.onboardingStep = Math.min(4, S.onboardingStep + 1);
   renderMain();
   // Si llegó con el link de invitación, el código ya está guardado: se busca solo.
@@ -2680,6 +2698,18 @@ async function finishOnboarding() {
     const inv = d.invite;
     if(!inv || !(inv.expiresAt > Date.now())) throw new Error('el código de invitación venció. Pedile uno nuevo a tu entrenador');
     update.inviteCode = inv.code; // paso 5: las reglas solo dejan ponerse espacio/equipo con un código válido
+    if (isRoleInvite(inv)) {
+      // Paso 6: entrenador nuevo (se le crea su espacio vacío) o ayudante (staff) del espacio que lo invitó.
+      // Orden que exigen las reglas: código marcado como usado → espacio → perfil con su rol.
+      await updateDoc(doc(db, 'invites', inv.code), {usedBy: S.user.uid, usedAt: Date.now()});
+      const sp = inv.type === 'coach' ? 'sp-' + S.user.uid : inv.spaceId;
+      if (inv.type === 'coach') await setDoc(doc(db, 'spaces', sp), {name: finalName, ownerUid: S.user.uid, members: {[S.user.uid]: 'owner'}, inviteCode: inv.code, createdAt: new Date().toISOString()});
+      await setDoc(doc(db, 'users', S.user.uid), {...update, athleteType: null, teamId: null, spaceId: sp, spaceRole: inv.type === 'coach' ? 'owner' : 'staff'}, {merge: true});
+      try { localStorage.removeItem('gm-invite'); } catch(e) {}
+      showToast('✓ Cuenta de entrenador lista');
+      setTimeout(() => location.reload(), 600); // vuelve a entrar ya como profe
+      return;
+    }
     if (inv.type === 'athlete') {
       // Código de un solo uso: se marca antes de guardar el perfil (si ya se usó o venció, Firestore lo rechaza).
       await updateDoc(doc(db, 'invites', inv.code), {usedBy: S.user.uid, usedAt: Date.now()});
@@ -2746,6 +2776,7 @@ async function finishOnboarding() {
     renderAll();
   } catch (e) {
     if (errEl) errEl.textContent = 'Error al guardar: ' + (e.message || e);
+    else showToast('No se pudo guardar: ' + (e.message || e)); // entrenador: termina en el paso 2, sin ese recuadro
     if (btn) { btn.textContent = 'Finalizar y entrar'; btn.style.pointerEvents = ''; }
   }
 }
@@ -8903,13 +8934,17 @@ async function openTeamInvite(teamId) {
   catch(e) { S._invite = null; showToast('No se pudo crear la invitación'); }
   renderMain();
 }
-// Atleta individual: un código nuevo cada vez, de un solo uso, que vence a las 24 h.
-async function openAthleteInvite() {
-  S._invite = {kind: 'athlete', loading: true}; renderMain();
+// Atleta individual, entrenador nuevo (paso 6, lo da el fundador) o ayudante del espacio (staff, lo da
+// el dueño): un código nuevo cada vez, de un solo uso, que vence a las 24 h.
+const INVITE_PREFIX = {athlete: 'ATL', coach: 'PROF', staff: 'STAF'};
+async function openAthleteInvite(kind) {
+  kind = INVITE_PREFIX[kind] ? kind : 'athlete';
+  S._invite = {kind, loading: true}; renderMain();
   try {
-    const code = await freeInviteCode({name: 'ATL'}), expiresAt = Date.now() + INVITE_TTL_MS;
-    await setDoc(doc(db, 'invites', code), withSpace({type: 'athlete', coachName: S.userData?.name || '', createdAt: new Date().toISOString(), expiresAt, usedBy: null}));
-    if(S._invite?.kind==='athlete') S._invite = {kind: 'athlete', code, expiresAt};
+    const code = await freeInviteCode({name: INVITE_PREFIX[kind]}), expiresAt = Date.now() + INVITE_TTL_MS;
+    // El de entrenador no es de ningún espacio: con él se crea uno nuevo.
+    await setDoc(doc(db, 'invites', code), {type: kind, spaceId: kind==='coach' ? '' : mySpaceId(), coachName: S.userData?.name || '', createdAt: new Date().toISOString(), expiresAt, usedBy: null});
+    if(S._invite?.kind===kind) S._invite = {kind, code, expiresAt};
   } catch(e) { S._invite = null; showToast('No se pudo crear la invitación'); }
   renderMain();
 }
@@ -8921,8 +8956,8 @@ function renderInviteModal() {
   return `<div class="video-modal open" id="inv-ov" onclick="if(event.target===this)closeTeamInvite()">
   <div class="video-modal-box inv-box" role="dialog" aria-modal="true" aria-labelledby="inv-title">
     <div class="inv-head">${team ? teamCrestHtml(team, 44) : `<span class="inv-av" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>`}
-      <div class="inv-head-t"><div class="video-modal-title" id="inv-title">${team ? 'Invitar jugadores' : 'Invitar atleta'}</div>
-      <div class="inv-sub">${team ? escHtml([team.name, sub].filter(Boolean).join(' · ')) : 'Atleta individual'}</div></div></div>
+      <div class="inv-head-t"><div class="video-modal-title" id="inv-title">${team ? 'Invitar jugadores' : ({coach: 'Invitar entrenador', staff: 'Invitar ayudante'})[st.kind] || 'Invitar atleta'}</div>
+      <div class="inv-sub">${team ? escHtml([team.name, sub].filter(Boolean).join(' · ')) : ({coach: 'Entrenador con su propio espacio', staff: 'Staff de tu espacio'})[st.kind] || 'Atleta individual'}</div></div></div>
     ${st.loading ? skelHtml('list', 1) : `<div class="inv-card">
       <div class="inv-k">Código</div>
       <div class="inv-row"><span class="inv-code" id="inv-code">${escHtml(st.code)}</span><button class="inv-ic" id="inv-copy-code" aria-label="Copiar código" title="Copiar código" onclick="copyTeamInvite('code')">${icCopy}</button></div>
@@ -8940,7 +8975,7 @@ async function copyTeamInvite(what) {
 async function shareTeamInvite() {
   const st = S._invite; if(!st?.code) return;
   const t = st.kind==='team' ? (S.teams||[]).find(x=>x.id===st.teamId) : null, link = inviteLink(st.code);
-  const text = (t ? `Sumate a ${teamLabel(t)} en G-Metrics.` : 'Te invito a G-Metrics.') + ` Tu código es ${st.code} (vence ${fmtExpiry(st.expiresAt)}).`;
+  const text = (t ? `Sumate a ${teamLabel(t)} en G-Metrics.` : st.kind==='coach' ? 'Te invito a G-Metrics como entrenador.' : st.kind==='staff' ? 'Te invito al staff de mi espacio en G-Metrics.' : 'Te invito a G-Metrics.') + ` Tu código es ${st.code} (vence ${fmtExpiry(st.expiresAt)}).`;
   if(navigator.share) { try { await navigator.share({title: 'G-Metrics', text, url: link}); return; } catch(e) { if(e?.name==='AbortError') return; } }
   window.open('https://wa.me/?text=' + encodeURIComponent(text + ' ' + link), '_blank', 'noopener');
 }
@@ -9229,8 +9264,20 @@ window.setupFounderSpace = setupFounderSpace;
 function withSpace(o) { const sp = mySpaceId(); return sp && !o.spaceId ? {...o, spaceId: sp} : o; }
 // Paso 5: las reglas solo dejan listar lo del propio espacio, así que la consulta tiene que pedirlo.
 // El profe fundador lista todo (así ensureSpaceStamps encuentra lo viejo sin marcar).
-function spaceCol(name) { const c = collection(db, name); return S.user?.email === ADMIN_EMAIL ? c : query(c, where('spaceId', '==', mySpaceId() || '-')); }
-window.spaceCol = spaceCol;
+function spaceCol(name) { const c = collection(db, name); return isFounder() ? c : query(c, where('spaceId', '==', mySpaceId() || '-')); }
+// Paso 6: el fundador es el administrador de la plataforma (da de alta entrenadores; su biblioteca es la base de todos).
+function isFounder() { return S.user?.email === ADMIN_EMAIL; }
+// Biblioteca propia y portada de cada espacio: spaces/{sp}/shared/{library|branding}.
+function spaceDoc(name) { return doc(db, 'spaces', mySpaceId() || '-', 'shared', name); }
+// La biblioteca del fundador la ven todos, pero solo él la cambia; cada profe edita lo que agregó él.
+function canEditLib(id) { return isFounder() || !S._libBaseIds?.has(id); }
+// Lo que el profe agregó (y los videos que puso o cambió): es lo único que se guarda en su espacio.
+function ownLibraryDoc() {
+  const base = S._baseVideos || {};
+  return {library: (S.library||[]).filter(e => !S._libBaseIds?.has(e.id)),
+    videos: Object.fromEntries(Object.entries(S.videos||{}).filter(([k, v]) => base[k] !== v))};
+}
+window.spaceCol = spaceCol; window.isFounder = isFounder; window.spaceDoc = spaceDoc; window.canEditLib = canEditLib; window.ownLibraryDoc = ownLibraryDoc;
 // Al entrar el profe: marca con su espacio lo que todavía no lo tenga (una vez; después no hay nada que marcar).
 async function ensureSpaceStamps() {
   const sp = mySpaceId(); if(!S.isAdmin || !sp) return 0;
@@ -13249,12 +13296,19 @@ async function uploadTeamCrest(input) {
 }
 window.uploadTeamCrest = uploadTeamCrest;
 
-// ── Portada y foto del profe (shared/branding: lo leen todos los atletas) ──
+// ── Portada y foto del profe (spaces/{sp}/shared/branding: la leen los atletas de su espacio) ──
 // Se ve como bienvenida al abrir la app (después del logo de carga), 1,6 s, y se va sola.
 // Si el profe no configuró nada (ni portada, ni foto, ni nombre, ni subtítulo), no aparece nada.
 async function loadBranding() {
-  try { const s = await getDoc(doc(db,'shared','branding')); S.branding = s.exists() ? s.data() : {}; }
-  catch(e) { S.branding = S.branding || {}; }
+  try {
+    const s = await getDoc(spaceDoc('branding'));
+    if (s.exists()) S.branding = s.data();
+    else if (isFounder()) { // una sola vez: la portada de antes (shared/branding, de todos) pasa al espacio del fundador
+      const g = await getDoc(doc(db,'shared','branding'));
+      S.branding = g.exists() ? g.data() : {};
+      if (g.exists()) await setDoc(spaceDoc('branding'), S.branding).catch(e => console.warn('portada', e));
+    } else S.branding = {};
+  } catch(e) { S.branding = S.branding || {}; }
 }
 window.loadBranding = loadBranding;
 function brandingHasContent(b) { return !!(b && (b.coverUrl || b.photoUrl || (b.name||'').trim() || (b.role||'').trim())); }
@@ -13280,7 +13334,7 @@ function playBrandingSplash() {
 window.playBrandingSplash = playBrandingSplash;
 async function saveBranding(fields) {
   S.branding = {...(S.branding||{}), ...fields};
-  try { await setDoc(doc(db,'shared','branding'), fields, {merge:true}); return true; }
+  try { await setDoc(spaceDoc('branding'), fields, {merge:true}); return true; }
   catch(e) { showToast('No se pudo guardar'); return false; }
 }
 async function uploadBrandingImage(input, kind) {
@@ -13296,7 +13350,7 @@ window.uploadBrandingImage = uploadBrandingImage;
 async function removeBrandingImage(kind) {
   const f = kind==='cover' ? 'coverUrl' : 'photoUrl';
   delete (S.branding||{})[f];
-  try { await setDoc(doc(db,'shared','branding'), {[f]:deleteField()}, {merge:true}); renderMain(); } catch(e) { showToast('No se pudo quitar'); }
+  try { await setDoc(spaceDoc('branding'), {[f]:deleteField()}, {merge:true}); renderMain(); } catch(e) { showToast('No se pudo quitar'); }
 }
 window.removeBrandingImage = removeBrandingImage;
 async function saveBrandingText() {
@@ -13326,6 +13380,35 @@ function renderBrandingEditor() {
 window.renderBrandingEditor = renderBrandingEditor;
 function adminGoBranding() { S.adminView='branding'; renderMain(); }
 window.adminGoBranding = adminGoBranding;
+
+// ── Entrenadores (paso 6): el staff del propio espacio y, para el fundador, los entrenadores de la plataforma ──
+function adminGoCoaches() { S.adminView = 'coaches'; S._coaches = null; S._invite = null; renderMain(); loadCoaches(); }
+async function loadCoaches() {
+  const sp = mySpaceId(), out = {staff: [], spaces: []};
+  try {
+    const us = (await getDocs(spaceCol('users'))).docs.map(d => ({uid: d.id, ...d.data()}));
+    out.staff = us.filter(u => u.spaceId === sp && ['owner', 'staff'].includes(u.spaceRole) && u.uid !== S.user.uid);
+    if (isFounder()) out.spaces = (await getDocs(collection(db, 'spaces'))).docs.map(d => ({id: d.id, ...d.data()})).filter(s => s.id !== sp)
+      .map(s => ({...s, athletes: us.filter(u => u.spaceId === s.id && !u.spaceRole).length}))
+      .sort((a, b) => String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+  } catch(e) { console.error('Entrenadores', e); out.err = true; }
+  S._coaches = out;
+  if (S.adminView === 'coaches') renderMain();
+}
+function renderCoaches() {
+  const c = S._coaches, canStaff = isFounder() || S.spaceRole === 'owner';
+  const row = (b, sub) => `<div class="co-row"><span class="co-av" aria-hidden="true">${escHtml((b||'?').trim().charAt(0).toUpperCase())}</span><div class="co-n"><b>${escHtml(b||'Sin nombre')}</b><small>${escHtml(sub)}</small></div></div>`;
+  const fdate = s => { const d = new Date(s); return isNaN(d) ? '' : 'Desde ' + d.toLocaleDateString('es-AR', {day: 'numeric', month: 'short', year: 'numeric'}); };
+  const body = !c ? skelHtml('list', 2) : `
+    <section class="card co-sec"><div class="co-h"><b>Tu staff</b>${canStaff ? `<button class="abtn" id="co-inv-staff" onclick="openAthleteInvite('staff')">Invitar ayudante</button>` : ''}</div>
+      ${c.staff.length ? c.staff.map(u => row(u.name, u.spaceRole === 'owner' ? 'Dueño del espacio' : 'Ayudante' + (u.email ? ' · ' + u.email : ''))).join('') : `<div class="co-empty">Todavía no sumaste ayudantes.</div>`}</section>
+    ${isFounder() ? `<section class="card co-sec"><div class="co-h"><b>Entrenadores</b><button class="abtn abtn-p" id="co-inv-coach" onclick="openAthleteInvite('coach')">Invitar entrenador</button></div>
+      ${c.spaces.length ? c.spaces.map(s => row(s.name, [fdate(s.createdAt), s.athletes + ' atleta' + (s.athletes !== 1 ? 's' : '')].filter(Boolean).join(' · '))).join('') : `<div class="co-empty">Todavía no hay otros entrenadores.</div>`}</section>` : ''}
+    ${c.err ? `<div class="co-empty">No se pudo cargar la lista. Probá de nuevo.</div>` : ''}`;
+  return `<div class="team-detail-header"><button class="back-btn" data-back="admin-main">‹</button><div class="team-detail-title">${isFounder() ? 'Entrenadores' : 'Tu staff'}</div></div>
+  ${body}${S._invite && (S._invite.kind === 'coach' || S._invite.kind === 'staff') ? renderInviteModal() : ''}`;
+}
+window.adminGoCoaches = adminGoCoaches; window.loadCoaches = loadCoaches; window.renderCoaches = renderCoaches;
 
 function changeWeek(d) {
   const start = new Date(S.startDate+'T00:00:00');
@@ -13719,6 +13802,7 @@ function renderAdmin() {
     case 'reminders': return renderReminderScreen();
     case 'trained_today': return renderTrainedTodayScreen();
     case 'branding':      return renderBrandingEditor();
+    case 'coaches':       return renderCoaches();
     default:               return renderAdminMain();
   }
 }
@@ -13735,6 +13819,7 @@ function renderAdminMain() {
     ${tile("switchView('teams')", '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M2 20c0-3 3-5 6-5M22 20c0-3-3-5-6-5"/>', 'Equipos', S.teams.length+' equipo'+(S.teams.length!==1?'s':''))}
     ${tile("switchView('library')", '<path d="M4 6h16M4 12h16M4 18h10"/>', 'Biblioteca de ejercicios', S.library.length+' ejercicios')}
     ${tile('adminGoBranding()', '<rect x="3" y="4" width="18" height="10" rx="2"/><circle cx="8" cy="15" r="3"/><path d="M13 18h8"/>', 'Tu portada', (S.branding?.coverUrl||S.branding?.photoUrl) ? 'Lo que ven tus atletas' : 'Portada y foto para tus atletas')}
+    ${tile('adminGoCoaches()', '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .6 3.5 2.9 3.5 6"/>', isFounder() ? 'Entrenadores' : 'Tu staff', isFounder() ? 'Invitá entrenadores y ayudantes' : 'Ayudantes de tu espacio')}
     ${tile('downloadFullBackup()', '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>', 'Descargar copia de todo', S._lastBackup ? 'Última: '+S._lastBackup : 'Guardala en tu compu o en Drive')}
     ${tile('signOut()', '<path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/>', 'Cerrar sesión', '', 'ap-out')}
   </div>`;
@@ -13751,8 +13836,15 @@ async function downloadFullBackup() {
   const out = {app:'G-Metrics', creada:new Date().toISOString(), colecciones:{}, errores:[]};
   for(const name of ['users','personal','teams','routines','shared','pendingAthletes']) {
     try {
-      const snap = await getDocs(collection(db, name));
-      out.colecciones[name] = {}; snap.docs.forEach(d => { out.colecciones[name][d.id] = plain(d.data()); });
+      out.colecciones[name] = {};
+      if(isFounder() || ['users','teams','routines','pendingAthletes'].includes(name)) {
+        const snap = await getDocs(spaceCol(name)); // el fundador baja todo; cada profe, lo de su espacio
+        snap.docs.forEach(d => { out.colecciones[name][d.id] = plain(d.data()); });
+      } else if(name === 'personal') { // de a uno: los datos de cada persona de su espacio
+        for(const uid of Object.keys(out.colecciones.users||{})) { const s = await getDoc(doc(db,'personal',uid)).catch(()=>null); if(s?.exists()) out.colecciones.personal[uid] = plain(s.data()); }
+      }
+      if(name === 'shared') // biblioteca propia y portada del espacio (paso 6)
+        for(const k of ['library','branding']) { const s = await getDoc(spaceDoc(k)).catch(()=>null); if(s?.exists()) out.colecciones.shared['espacio-'+k] = plain(s.data()); }
     } catch(e) { out.errores.push(name+': '+(e.code||e.message||e)); }
   }
   // Si no se pudo listar "personal" de una, se lee atleta por atleta.
@@ -19106,8 +19198,8 @@ function renderLibViewBody() {
           <div class="ex-icon-btn ${hasV?'has-video':''}" data-videokey="${ex.id}" onclick="openVideoModal('${ex.id}','${ex.name}',true)" title="Video">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           </div>
-          <button class="abtn ic-btn" onclick="editLibraryExercise('${ex.id}')" title="Editar" aria-label="Editar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
-          <button class="abtn abtn-d ic-btn" onclick="deleteLibraryExercise('${ex.id}')" title="Borrar" aria-label="Borrar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          ${canEditLib(ex.id) ? `<button class="abtn ic-btn" onclick="editLibraryExercise('${ex.id}')" title="Editar" aria-label="Editar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="abtn abtn-d ic-btn" onclick="deleteLibraryExercise('${ex.id}')" title="Borrar" aria-label="Borrar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>` : ''}
         </div>
       </div>`;}).join('')}
   </div>`:`<div class="empty-state">Sin ejercicios que coincidan.</div>`}`;
@@ -19131,6 +19223,7 @@ window.updateLibViewResults=updateLibViewResults;
 // crear/editar desde la Biblioteca completa tiene exactamente las mismas
 // funciones que crear un ejercicio nuevo desde una rutina o una sesión.
 function openLibExerciseModal(id) {
+  if(id && !canEditLib(id)) return; // ejercicio de la base (del fundador): solo lo cambia él
   const ex = id ? S.library.find(e=>e.id===id) : null;
   S._exFormEditId = id||null;
   S._exFormTags = new Set(ex?.tags||[]);
@@ -19202,6 +19295,7 @@ function editLibraryExercise(id) { openLibExerciseModal(id); }
 window.editLibraryExercise=editLibraryExercise;
 
 function deleteLibraryExercise(id) {
+  if(!canEditLib(id)) return;
   showConfirmModal({message:'¿Eliminar este ejercicio de la biblioteca?', danger:true, confirmLabel:'Eliminar', onConfirm: () => {
     S.library = S.library.filter(e=>e.id!==id);
     scheduleSave();

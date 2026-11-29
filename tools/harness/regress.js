@@ -929,7 +929,7 @@
     const fl=document.querySelector('.af-line'); ok(!!fl&&/Equipo/i.test(fl.innerText)&&/Edad/i.test(fl.innerText)&&/21 años/.test(fl.innerText),'ficha: datos del atleta en una línea, cada uno con su nombre');
     ok(document.documentElement.scrollWidth<=innerWidth+1,'ficha: la línea de datos no se sale de la pantalla');
     goBackFromAthleteDetail(); await wait(400); switchView('admin'); S.adminView='main'; renderMain(); await wait(300);
-    ok(document.querySelectorAll('.ap-grid .ap-tile').length===8&&/Panel admin/.test(document.getElementById('main').innerText),'panel admin: 8 tarjetas (con "Tu portada" y "Descargar copia de todo")');
+    ok(document.querySelectorAll('.ap-grid .ap-tile').length===9&&/Panel admin/.test(document.getElementById('main').innerText)&&/Entrenadores/.test(document.querySelector('.ap-grid').innerText),'panel admin: 9 tarjetas (con "Tu portada", "Entrenadores" y "Descargar copia de todo")');
     document.querySelector('.ap-tile[onclick="adminGoRoutines()"]').click(); await wait(600); ok(S.adminView==='routines','panel admin: la tarjeta Rutinas abre Gestión de rutinas');
     S.adminView='main'; renderMain(); await wait(200); txtBad('panel admin en tarjetas'); }
   // ── día que no es de gimnasio: muestra la sesión que falta de esta semana ──
@@ -999,8 +999,8 @@
     await uploadBrandingImage({files:[await img(1600,900,'#246')],value:''},'cover'); await wait(400);
     await uploadBrandingImage({files:[await img(500,500,'#8ae')],value:''},'photo'); await wait(400);
     document.getElementById('br-name').value='Gonzalo Ganora'; document.getElementById('br-role').value='Preparador físico'; await saveBrandingText(); await wait(400);
-    const br=DB().shared?.branding||{};
-    ok(/^data:image\/jpeg/.test(br.coverUrl||'')&&/^data:image\/jpeg/.test(br.photoUrl||'')&&br.name==='Gonzalo Ganora'&&br.role==='Preparador físico','portada: queda guardada donde la leen los atletas (shared/branding)');
+    const br=DB()['spaces/'+mySpaceId()+'/shared']?.branding||{};
+    ok(/^data:image\/jpeg/.test(br.coverUrl||'')&&/^data:image\/jpeg/.test(br.photoUrl||'')&&br.name==='Gonzalo Ganora'&&br.role==='Preparador físico'&&!DB().shared?.branding?.coverUrl,'portada: queda guardada en el espacio del profe (la ven solo sus atletas)');
     ok(/Gonzalo Ganora/.test(document.querySelector('.br-preview')?.innerText||'')&&!!document.querySelector('.br-preview .br-splash-mid img[src]')&&!!document.querySelector('.br-preview .br-splash-bg'),'portada: la vista previa muestra portada, foto y nombre');
     document.querySelector('.br-play').click(); await wait(300); ok(!!document.getElementById('br-splash'),'portada: "Ver como lo ven" muestra la bienvenida'); await wait(2200); ok(!document.getElementById('br-splash'),'portada: la bienvenida se va sola');
     txtBad('portada del profe'); switchView('admin'); }
@@ -1141,6 +1141,33 @@
     D.invites[ac].usedBy='otro'; localStorage.setItem('__db',JSON.stringify(D));
     await lookupInviteCode(ac); ok(!S.onboardingData.invite&&/ya se usó/.test(S.onboardingData.inviteErr||''),'registro: un código de atleta ya usado no sirve');
     S.onboardingData=od; closeTeamInvite(); }
+  // ── paso 6: entrenadores y ayudantes por código; biblioteca base (del fundador) + la propia de cada espacio ──
+  { switchView('admin'); await wait(300); adminGoCoaches(); await wait(900);
+    ok(!!document.getElementById('co-inv-coach')&&!!document.getElementById('co-inv-staff'),'entrenadores: el fundador puede invitar entrenadores y ayudantes');
+    txtBad('entrenadores');
+    document.getElementById('co-inv-coach').click(); await wait(1000); let D=JSON.parse(localStorage.getItem('__db'));
+    const pc=S._invite?.code||''; ok(/^PROF-[A-Z2-9]{4}$/.test(pc)&&D.invites[pc]?.type==='coach'&&D.invites[pc].spaceId===''&&D.invites[pc].usedBy===null&&/Invitar entrenador/.test(document.getElementById('inv-title')?.textContent||''),'invitar entrenador: código de un solo uso, sin espacio ('+pc+')');
+    closeTeamInvite(); await wait(200); document.getElementById('co-inv-staff').click(); await wait(1000); D=JSON.parse(localStorage.getItem('__db'));
+    const sc=S._invite?.code||''; ok(/^STAF-[A-Z2-9]{4}$/.test(sc)&&D.invites[sc]?.type==='staff'&&D.invites[sc].spaceId===mySpaceId(),'invitar ayudante: código del espacio del profe ('+sc+')');
+    closeTeamInvite();
+    const od=S.onboardingData; S.onboardingData={};
+    await lookupInviteCode(pc); const h=renderOnboardingStep2(S.onboardingData);
+    ok(S.onboardingData.invite?.type==='coach'&&inviteStepOk(S.onboardingData)&&/Te sumás como/.test(h)&&/Entrar como entrenador/.test(h),'registro: el código de entrenador entra directo como entrenador');
+    await lookupInviteCode(sc); ok(S.onboardingData.invite?.type==='staff'&&/Te sumás al staff de/.test(renderOnboardingStep2(S.onboardingData)),'registro: el código de ayudante se reconoce');
+    S.onboardingData=od;
+    const u0=S.user, r0=S.spaceRole; S.user={...u0,email:'ayudante@test.com'}; S.spaceRole='staff'; renderMain(); await wait(300);
+    ok(!document.getElementById('co-inv-staff')&&!document.getElementById('co-inv-coach')&&/Tu staff/.test(document.querySelector('.team-detail-title')?.textContent||''),'entrenadores: un ayudante ve su staff pero no puede invitar');
+    // biblioteca: el fundador cambia la base; otro entrenador la ve, no la toca, y guarda solo lo suyo
+    S.user=u0; S.spaceRole=r0; const base=[...(S._libBaseIds||[])];
+    ok(base.length>0&&canEditLib(base[0]),'biblioteca: el fundador puede editar su biblioteca (la base de todos)');
+    S.user={...u0,email:'otro.profe@test.com'}; const own0=ownLibraryDoc();
+    S.library.push({id:'own-ex-1',name:'Ejercicio propio de prueba',tags:[]}); S.videos['own-ex-1']='https://youtu.be/abc';
+    const own=ownLibraryDoc();
+    ok(!isFounder()&&!canEditLib(base[0])&&canEditLib('own-ex-1')&&own.library.length===own0.library.length+1&&own.library.every(e=>!base.includes(e.id))&&own.videos['own-ex-1']&&Object.keys(own.videos).length===Object.keys(own0.videos).length+1,'biblioteca: otro entrenador no cambia la base y guarda solo lo que agregó');
+    switchView('library'); await wait(600);
+    const eds=[...document.querySelectorAll('[onclick^="editLibraryExercise("]')].map(b=>b.getAttribute('onclick'));
+    ok(eds.some(x=>x.includes("'own-ex-1'"))&&eds.every(x=>!base.some(id=>x.includes("'"+id+"'"))),'biblioteca: otro entrenador ve editar/borrar solo en sus ejercicios ('+eds.length+')');
+    S.library=S.library.filter(e=>e.id!=='own-ex-1'); delete S.videos['own-ex-1']; S.user=u0; switchView('admin'); await wait(300); }
   // ── el logo tapa la espera: no se va mientras quede algo "cargando" (esqueleto gris) ──
   { const L=document.getElementById('loading');
     ok(L.style.display==='none','logo de carga: ya cargado, no queda tapando la app');
