@@ -1273,7 +1273,7 @@ onAuthStateChanged(auth, async (user) => {
     personal: pre(getDoc(pRef)),
     branding: loadBranding(),
     library: pre(getDoc(doc(db, 'shared', 'library'))),
-    teams: pre(getDocs(collection(db, 'teams'))),
+    teams: S.isAdmin ? pre(getDocs(collection(db, 'teams'))) : null, // los demás, cuando se sepa su espacio
     routines: S.isAdmin ? pre(getDocs(collection(db, 'routines'))) : null,
     pending: S.isAdmin ? pre(getDocs(collection(db, 'pendingAthletes'))) : null,
   };
@@ -1292,9 +1292,11 @@ onAuthStateChanged(auth, async (user) => {
   if (S.isAdmin && !S.userData.spaceRole) await setupFounderSpace().catch(e => console.warn('espacio', e));
   if (!S.isAdmin && ['owner','staff'].includes(S.userData.spaceRole)) {
     S.isAdmin = true;
-    P.routines = pre(getDocs(collection(db, 'routines')));
-    P.pending = pre(getDocs(collection(db, 'pendingAthletes')));
+    P.routines = pre(getDocs(spaceCol('routines')));
+    P.pending = pre(getDocs(spaceCol('pendingAthletes')));
   }
+  // Paso 5: fuera del fundador, cada uno lista solo los equipos de su espacio (lo exigen las reglas)
+  if (!P.teams) P.teams = S.userData.spaceId ? pre(getDocs(spaceCol('teams'))) : Promise.resolve({docs: []});
   S.spaceRole = S.userData.spaceRole || (S.isAdmin ? 'owner' : 'athlete');
   // Acceso pausado (el profe archivó su equipo): no se carga nada más; las reglas de
   // Firestore igual le niegan sus datos, esto solo le explica qué pasa.
@@ -1469,6 +1471,8 @@ onAuthStateChanged(auth, async (user) => {
     }
   }
 
+  // Su equipo siempre en la lista (si su perfil todavía no tiene espacio, no se listó ninguno)
+  if (!S.isAdmin && S.myTeam && !(S.teams||[]).some(t => t.id === S.myTeam.id)) S.teams = [...(S.teams||[]), S.myTeam];
   if (!S.isAdmin) { try { athleteAutoRM(); } catch(e) { console.error('RM automático', e); } }
 
   // ── GATE DE ONBOARDING ──────────────────────────────────────
@@ -2480,7 +2484,7 @@ function renderOnboarding() {
 window.renderOnboarding = renderOnboarding;
 
 function renderOnboardingStep1(d) {
-  return `<div class="wellness-card">
+  return `<div class="wellness-card ob-card">
     <div class="wellness-title">Datos personales</div>
         <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -2507,13 +2511,13 @@ function renderOnboardingStep2(d) {
   const posField = sport => { const po = getPositionOptionsForSport(sport); return `<div><label class="eval-lbl">Posición</label>${po
     ? `<select class="auth-inp" style="margin:0" onchange="setOnboardingField('position',this.value);renderMain()"><option value="">Seleccionar...</option>${po.map(p=>`<option value="${p}" ${d.position===p?'selected':''}>${p}</option>`).join('')}</select>`
     : `<input class="auth-inp" style="margin:0" type="text" value="${escHtml(d.position||'')}" oninput="setOnboardingField('position',this.value)" onblur="renderMain()" placeholder="Ej: Base, Alero...">`}</div>`; };
-  let html = `<div class="wellness-card">
+  let html = `<div class="wellness-card ob-card">
     <div class="wellness-title">${!inv ? 'Código de invitación' : inv.type==='team' ? 'Tu equipo' : 'Tu entrenador'}</div>
-    <div style="padding:0 16px 16px;display:flex;flex-direction:column;gap:12px">`;
+    <div style="padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px">`;
   if(!inv) html += `<div><div class="ob-code"><input class="auth-inp" id="ob-code" aria-label="Código de invitación" style="margin:0" value="${escHtml(d.inviteCode||'')}" placeholder="Ej: EDLP-7Q4K" autocapitalize="characters" autocomplete="off" onkeydown="if(event.key==='Enter')lookupInviteCode()"><button class="abtn abtn-p" onclick="lookupInviteCode()">Buscar</button></div>
       ${d.inviteErr ? `<div class="ob-err" role="alert">${escHtml(d.inviteErr)}</div>` : ''}</div>`;
-  else if(inv.type==='team') html += `<div class="ob-team">${teamCrestHtml(t, 44)}<div class="ob-team-n"><small>Te sumás a</small><b>${escHtml(teamLabel(t))}</b></div><button class="abtn" onclick="clearInviteTeam()">Cambiar</button></div>${posField(t.sport||'')}`;
-  else html += `<div class="ob-team"><div class="ob-team-n"><small>Te invitó</small><b>${escHtml(inv.coachName || 'Tu entrenador')}</b><small>Atleta individual</small></div><button class="abtn" onclick="clearInviteTeam()">Cambiar</button></div>
+  else if(inv.type==='team') html += `<div class="ob-team">${teamCrestHtml(t, 52)}<div class="ob-team-n"><small>Te sumás a</small><b>${escHtml(t.name||'')}</b><span>${escHtml([canonicalSport(t.sport||''), t.category].filter(Boolean).join(' · '))}</span></div><button class="inv-txt" onclick="clearInviteTeam()">Cambiar</button></div>${posField(t.sport||'')}`;
+  else html += `<div class="ob-team"><span class="inv-av" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><div class="ob-team-n"><small>Te invitó</small><b>${escHtml(inv.coachName || 'Tu entrenador')}</b><span>Atleta individual</span></div><button class="inv-txt" onclick="clearInviteTeam()">Cambiar</button></div>
       <div><label class="eval-lbl">Deporte</label><select class="auth-inp" style="margin:0" onchange="setOnboardingField('sport',onSportSelect(this));setOnboardingField('position','');renderMain()">${sportOptionsHtml(d.sport)}</select></div>
       ${posField(d.sport)}`;
   html += `</div>`;
@@ -2585,9 +2589,8 @@ async function lookupInviteCode(code) {
         if(inv.usedBy) throw new Error('used');
         Object.assign(d, {invite: {code, ...inv}, athleteType: 'individual', sport: d.sport || inv.sport || ''});
       } else {
-        const tSnap = await getDoc(doc(db, 'teams', inv.teamId));
-        if(!tSnap.exists() || tSnap.data().archived) throw new Error('none');
-        const t = {id: tSnap.id, ...tSnap.data()};
+        if(!inv.team) throw new Error('none'); // invitación de antes del paso 5: hay que pedir una nueva
+        const t = {...inv.team, id: inv.teamId, spaceId: inv.spaceId};
         Object.assign(d, {invite: {code, ...inv, type: 'team'}, inviteTeam: t, athleteType: 'team', institution: t.institution || t.name, category: t.category || ''});
       }
     } catch(e) {
@@ -2628,7 +2631,7 @@ window.onboardingPrev = onboardingPrev;
 // Busca un equipo real ya creado para esta institución+categoría, o lo crea si es
 // la primera vez que alguien se registra en esa combinación.
 async function findOrCreateTeam(institution, category, sport) {
-  const tSnap = await getDocs(collection(db, 'teams'));
+  const tSnap = await getDocs(spaceCol('teams'));
   const allTeams = tSnap.docs.map(dd => ({ id: dd.id, ...dd.data() })).filter(inMySpace); // nunca reusar el equipo de otro entrenador
   // Normalizado (sin mayúsculas, sin espacios de más, sin tildes) para no
   // duplicar un equipo por una diferencia de forma ("Liga De Honor " vs
@@ -2676,6 +2679,7 @@ async function finishOnboarding() {
     };
     const inv = d.invite;
     if(!inv || !(inv.expiresAt > Date.now())) throw new Error('el código de invitación venció. Pedile uno nuevo a tu entrenador');
+    update.inviteCode = inv.code; // paso 5: las reglas solo dejan ponerse espacio/equipo con un código válido
     if (inv.type === 'athlete') {
       // Código de un solo uso: se marca antes de guardar el perfil (si ya se usó o venció, Firestore lo rechaza).
       await updateDoc(doc(db, 'invites', inv.code), {usedBy: S.user.uid, usedAt: Date.now()});
@@ -2702,6 +2706,8 @@ async function finishOnboarding() {
       // guardar. players sigue con lectura previa porque necesita comparar
       // nombres (namesLikelyMatch) para no duplicar, algo que arrayUnion no
       // puede hacer solo — pero eso no es lo que causaba el bug reportado.
+      // Primero el perfil con su equipo: las reglas dejan sumarse al plantel solo a quien ya es de ese equipo.
+      await setDoc(doc(db, 'users', S.user.uid), update, { merge: true });
       const tRef = doc(db, 'teams', teamId);
       await updateDoc(tRef, { memberUids: arrayUnion(S.user.uid) });
       const tSnap = await getDoc(tRef);
@@ -2718,7 +2724,7 @@ async function finishOnboarding() {
       // como "Joaquín Flores" cuando el admin lo había cargado como
       // "Flores Joaquín".
       try {
-        const pendSnap = await getDocs(query(collection(db,'pendingAthletes'), where('teamId','==',teamId)));
+        const pendSnap = await getDocs(query(collection(db,'pendingAthletes'), where('teamId','==',teamId), where('spaceId','==',update.spaceId||'-')));
         const match = pendSnap.docs.map(dd=>({id:dd.id, ...dd.data()})).find(p=>namesLikelyMatch(p.name,update.name));
         if (match) {
           if (match.evals && Object.keys(match.evals).length) {
@@ -8802,6 +8808,7 @@ async function archiveTeam(teamId) {
         // Primero se pausan los jugadores (si algo falla, el equipo sigue activo y se puede reintentar)
         for(const uid of uids) await updateDocSafe(doc(db,'users',uid), {accessPaused:true, pausedByTeam:teamId});
         await updateDocSafe(doc(db,'teams',teamId), {archived:true, archivedAt:todayLocal()});
+        if(t.inviteCode) await deleteDoc(doc(db,'invites',t.inviteCode)).catch(()=>{}); // su código deja de servir
         t.archived = true; t.archivedAt = todayLocal();
         S.teams = S.teams.filter(x=>x.id!==teamId); S.archivedTeams = [...(S.archivedTeams||[]), t];
         const moved = (S.adminAthletes||[]).filter(a=>uids.includes(a.uid));
@@ -8873,13 +8880,15 @@ async function freeInviteCode(seed) {
 }
 async function ensureTeamInvite(teamId, renew) {
   const t = (S.teams||[]).find(x=>x.id===teamId); if(!t) return null;
-  if(t.inviteCode && t.inviteExpiresAt > Date.now() + 60000 && !renew) return {code: t.inviteCode, expiresAt: t.inviteExpiresAt};
+  if(t.inviteCode && t.inviteExpiresAt > Date.now() + 60000 && t.inviteV === 2 && !renew) return {code: t.inviteCode, expiresAt: t.inviteExpiresAt};
   const code = await freeInviteCode(t), expiresAt = Date.now() + INVITE_TTL_MS;
-  await setDoc(doc(db, 'invites', code), withSpace({type: 'team', teamId, createdAt: new Date().toISOString(), expiresAt}));
+  // Lo que ve el jugador al registrarse va en la invitación: todavía no puede leer el equipo (paso 5).
+  const team = {name: t.name||'', institution: t.institution||'', category: t.category||'', sport: t.sport||'', crestUrl: t.crestUrl||'', color: t.color||''};
+  await setDoc(doc(db, 'invites', code), withSpace({type: 'team', teamId, team, createdAt: new Date().toISOString(), expiresAt}));
   const old = t.inviteCode;
-  await updateDocSafe(doc(db, 'teams', teamId), {inviteCode: code, inviteExpiresAt: expiresAt});
+  await updateDocSafe(doc(db, 'teams', teamId), {inviteCode: code, inviteExpiresAt: expiresAt, inviteV: 2}); // v2 = con los datos del equipo adentro
   if(old && old!==code) await deleteDoc(doc(db, 'invites', old)).catch(()=>{});
-  [t, S.teamView?.id===teamId ? S.teamView : null].forEach(o => { if(o) { o.inviteCode = code; o.inviteExpiresAt = expiresAt; } });
+  [t, S.teamView?.id===teamId ? S.teamView : null].forEach(o => { if(o) { o.inviteCode = code; o.inviteExpiresAt = expiresAt; o.inviteV = 2; } });
   return {code, expiresAt};
 }
 const inviteLink = code => location.origin + '/?equipo=' + encodeURIComponent(code);
@@ -8907,21 +8916,26 @@ async function openAthleteInvite() {
 function closeTeamInvite() { S._invite = null; renderMain(); }
 function renderInviteModal() {
   const st = S._invite, team = st.kind==='team' ? (S.teams||[]).find(t=>t.id===st.teamId) : null, link = st.code ? inviteLink(st.code) : '';
+  const icCopy = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>';
+  const sub = team ? [canonicalSport(team.sport||''), team.category].filter(Boolean).join(' · ') : '';
   return `<div class="video-modal open" id="inv-ov" onclick="if(event.target===this)closeTeamInvite()">
   <div class="video-modal-box inv-box" role="dialog" aria-modal="true" aria-labelledby="inv-title">
-    <div class="video-modal-title" id="inv-title">${team ? 'Invitar jugadores' : 'Invitar atleta'}</div>
-    <div class="inv-team">${team ? `${teamCrestHtml(team, 36)}<b>${escHtml(teamLabel(team))}</b>` : `<b>Atleta individual</b><span class="inv-one">un solo uso</span>`}</div>
-    ${st.loading ? skelHtml('list', 1) : `<div class="inv-k">Código</div><div class="inv-code" id="inv-code">${escHtml(st.code)}</div>
-    <div class="inv-k">Link</div><div class="inv-link">${escHtml(link)}</div>
-    <div class="inv-exp" id="inv-exp">Vence ${fmtExpiry(st.expiresAt)}</div>
-    <div class="inv-btns"><button class="abtn abtn-p" onclick="shareTeamInvite()">Compartir link</button><button class="abtn" onclick="copyTeamInvite()">Copiar link</button></div>
-    ${team ? `<button class="abtn inv-renew" onclick="renewTeamInvite()">Cambiar código</button>` : ''}`}
-    <div class="video-modal-btns"><button class="abtn" onclick="closeTeamInvite()">Listo</button></div>
+    <div class="inv-head">${team ? teamCrestHtml(team, 44) : `<span class="inv-av" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>`}
+      <div class="inv-head-t"><div class="video-modal-title" id="inv-title">${team ? 'Invitar jugadores' : 'Invitar atleta'}</div>
+      <div class="inv-sub">${team ? escHtml([team.name, sub].filter(Boolean).join(' · ')) : 'Atleta individual'}</div></div></div>
+    ${st.loading ? skelHtml('list', 1) : `<div class="inv-card">
+      <div class="inv-k">Código</div>
+      <div class="inv-row"><span class="inv-code" id="inv-code">${escHtml(st.code)}</span><button class="inv-ic" id="inv-copy-code" aria-label="Copiar código" title="Copiar código" onclick="copyTeamInvite('code')">${icCopy}</button></div>
+      <div class="inv-exp" id="inv-exp"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Vence ${fmtExpiry(st.expiresAt)}${team ? '' : '<span class="inv-one">Un solo uso</span>'}</div>
+    </div>
+    <div class="inv-row inv-linkrow"><span class="inv-link">${escHtml(link.replace(/^https?:\/\//, ''))}</span><button class="inv-ic" aria-label="Copiar link" title="Copiar link" onclick="copyTeamInvite()">${icCopy}</button></div>
+    <button class="abtn abtn-p inv-share" onclick="shareTeamInvite()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Compartir invitación</button>`}
+    <div class="inv-foot">${team && !st.loading ? `<button class="inv-txt" onclick="renewTeamInvite()">Cambiar código</button>` : '<span></span>'}<button class="abtn" onclick="closeTeamInvite()">Listo</button></div>
   </div></div>`;
 }
-async function copyTeamInvite() {
-  const link = inviteLink(S._invite?.code||'');
-  try { await navigator.clipboard.writeText(link); showToast('✓ Link copiado'); } catch(e) { showToast(link); }
+async function copyTeamInvite(what) {
+  const code = S._invite?.code||'', txt = what==='code' ? code : inviteLink(code);
+  try { await navigator.clipboard.writeText(txt); showToast(what==='code' ? '✓ Código copiado' : '✓ Link copiado'); } catch(e) { showToast(txt); }
 }
 async function shareTeamInvite() {
   const st = S._invite; if(!st?.code) return;
@@ -9146,7 +9160,7 @@ async function saveReassignAthleteTeam(uid) {
     const sport = instMap[inst]?.sport || '';
     const teamId = await findOrCreateTeam(inst, cat, sport);
     if(!S.teams.find(t=>t.id===teamId)) {
-      const tSnap = await getDocs(collection(db,'teams'));
+      const tSnap = await getDocs(spaceCol('teams'));
       S.teams = splitArchived(tSnap.docs.map(d=>({id:d.id, ...d.data()})));
     }
     await reassignAthleteTeam(uid, teamId);
@@ -9213,6 +9227,10 @@ async function setupFounderSpace() {
 }
 window.setupFounderSpace = setupFounderSpace;
 function withSpace(o) { const sp = mySpaceId(); return sp && !o.spaceId ? {...o, spaceId: sp} : o; }
+// Paso 5: las reglas solo dejan listar lo del propio espacio, así que la consulta tiene que pedirlo.
+// El profe fundador lista todo (así ensureSpaceStamps encuentra lo viejo sin marcar).
+function spaceCol(name) { const c = collection(db, name); return S.user?.email === ADMIN_EMAIL ? c : query(c, where('spaceId', '==', mySpaceId() || '-')); }
+window.spaceCol = spaceCol;
 // Al entrar el profe: marca con su espacio lo que todavía no lo tenga (una vez; después no hay nada que marcar).
 async function ensureSpaceStamps() {
   const sp = mySpaceId(); if(!S.isAdmin || !sp) return 0;
@@ -9248,7 +9266,7 @@ window.splitPaused = splitPaused; window.splitArchived = splitArchived;
 async function ensureAdminAthletes() {
   if (S.adminAthletes && S.adminAthletes.length) { S.adminAthletesLoaded = true; return; }
   try {
-    const snap = await getDocs(collection(db, 'users'));
+    const snap = await getDocs(spaceCol('users'));
     S.adminAthletes = splitPaused(snap.docs.map(d => ({ uid: d.id, ...d.data() })).filter(u => u.email !== ADMIN_EMAIL));
   } catch (e) { S.adminAthletes = S.adminAthletes || []; }
   S.adminAthletesLoaded = true;
@@ -13772,7 +13790,7 @@ async function adminGoAthletes() {
   S.currentView='admin';
   document.getElementById('main').innerHTML=skelHtml('list');
   try {
-    const snap = await getDocs(collection(db,'users'));
+    const snap = await getDocs(spaceCol('users'));
     S.adminAthletes = splitPaused(snap.docs.map(d=>({uid:d.id,...d.data()}))
       .filter(u=>u.email !== ADMIN_EMAIL));
   } catch(e) { S.adminAthletes=[]; }
@@ -15708,7 +15726,7 @@ window.commitRenameRoutineSession = commitRenameRoutineSession;
 async function migrateRoutineSessionRenames(routineId, renames) {
   const rmap = {};
   renames.forEach(x=>{ rmap[x.from] = x.to; });
-  const qs = await getDocs(query(collection(db,'users'), where('assignedRoutine','==',routineId)));
+  const qs = await getDocs(query(spaceCol('users'), where('assignedRoutine','==',routineId)));
   const users = qs.docs.filter(d=>d.data().assignedRoutine===routineId);
   let moved = 0, failed = 0;
   for(const u of users) {
@@ -16213,7 +16231,7 @@ function renderEvals() {
   // Auto-load athletes list if admin hasn't loaded it yet
   if(S.isAdmin && !S.adminAthletes.length && !S._evalAthletesLoading) {
     S._evalAthletesLoading = true;
-    getDocs(collection(db,'users')).then(snap=>{
+    getDocs(spaceCol('users')).then(snap=>{
       S.adminAthletes = splitPaused(snap.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.email!==ADMIN_EMAIL));
       S._evalAthletesLoading = false;
       renderMain();
@@ -17728,7 +17746,7 @@ window.toggleEvalSecondary = toggleEvalSecondary;
 async function loadEvalAthletes() {
   if(!S.isAdmin) return;
   try {
-    const snap = await getDocs(collection(db,'users'));
+    const snap = await getDocs(spaceCol('users'));
     S.adminAthletes = splitPaused(snap.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.email!==ADMIN_EMAIL));
     renderMain();
     setTimeout(drawEvalCharts, 80);
@@ -18154,7 +18172,7 @@ window.renderDashboard=renderDashboard;
 async function loadDashboard() {
   if(!S.isAdmin) return;
   try {
-    const snap = await getDocs(collection(db,'users'));
+    const snap = await getDocs(spaceCol('users'));
     S.dashAthletes = splitPaused(snap.docs.map(d=>({uid:d.id,...d.data()}))
       .filter(u=>u.email!==ADMIN_EMAIL));
     

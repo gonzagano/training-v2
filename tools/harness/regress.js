@@ -1067,12 +1067,14 @@
   // ── archivar un equipo: desaparece con sus jugadores, que pierden el acceso; reactivar y "pasar a independiente" ──
   { const before=localStorage.getItem('__db'); await ensureAdminAthletes();
     const t2=S.teams.find(t=>t.id==='t2'), mem=[...(t2.memberUids||[])];
+    const t2code=(await ensureTeamInvite('t2'))?.code;
     openTeam('t2'); await wait(1200); toggleTeamSettings(); await wait(300);
     ok(!!document.getElementById('tp-arch'),'ajustes del equipo: botón "Archivar equipo"');
     document.getElementById('tp-arch').click(); await wait(300); ok(/no van a poder entrar/.test(document.getElementById('confirm-modal-body')?.textContent||''),'archivar: avisa que los jugadores pierden el acceso');
     confirmModalConfirm(); await wait(1200);
     let D=JSON.parse(localStorage.getItem('__db'));
     ok(D.teams.t2.archived===true&&mem.every(u=>D.users[u].accessPaused===true&&D.users[u].pausedByTeam==='t2'),'archivar: equipo archivado y jugadores con el acceso pausado');
+    ok(!!t2code&&!D.invites?.[t2code],'archivar: el código de invitación del equipo deja de servir');
     ok(!S.teams.some(t=>t.id==='t2')&&!S.adminAthletes.some(a=>mem.includes(a.uid))&&!D.personal[mem[0]]?.accessPaused,'archivar: no aparecen ni el equipo ni sus jugadores (y no se borró nada)');
     switchView('teams'); await wait(500); const arch=document.querySelector('.tm-arch');
     ok(!!arch&&/Archivados \(1\)/.test(arch.querySelector('summary').textContent)&&arch.querySelectorAll('.tm-arch-p').length===mem.length,'equipos: sección "Archivados" con el equipo y sus jugadores');
@@ -1107,12 +1109,20 @@
     document.getElementById('tp-invite')?.click(); await wait(1000);
     const code=document.getElementById('inv-code')?.textContent||''; let D=JSON.parse(localStorage.getItem('__db'));
     ok(/^[A-Z0-9]{1,4}-[A-Z2-9]{4}$/.test(code)&&D.invites?.[code]?.teamId==='t1'&&D.invites[code].spaceId===mySpaceId()&&D.teams.t1.inviteCode===code,'invitar: código del equipo guardado ('+code+')');
+    { const tt=D.teams.t1, it=D.invites[code].team||{}; ok(it.name===tt.name&&it.category===(tt.category||'')&&D.teams.t1.inviteV===2,'invitar: la invitación lleva los datos del equipo (el jugador nuevo no puede leer el equipo)'); }
     ok(new RegExp('\\?equipo='+code+'$').test(document.querySelector('.inv-link')?.textContent||''),'invitar: link con el código');
+    { let got=''; const cb=navigator.clipboard; Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{got=t;}}});
+      document.getElementById('inv-copy-code')?.click(); await wait(200); const gc=got; copyTeamInvite(); await wait(200);
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:cb});
+      ok(gc===code&&/\?equipo=/.test(got),'invitar: "Copiar código" copia solo el código y "Copiar link" el link ('+gc+')'); }
     txtBad('invitar jugadores');
     closeTeamInvite(); await openTeamInvite('t1'); await wait(300); ok(S._invite?.code===code,'invitar: abrirlo de nuevo muestra el mismo código');
     { const ex=D.invites[code].expiresAt, left=ex-Date.now(); ok(D.invites[code].type==='team'&&left>23.9*3600e3&&left<=24*3600e3&&D.teams.t1.inviteExpiresAt===ex&&/Vence (hoy|mañana) a las/.test(document.getElementById('inv-exp')?.textContent||''),'invitar: el código vence a las 24 h y se muestra cuándo'); }
     const od=S.onboardingData; S.onboardingData={};
     await lookupInviteCode(code.toLowerCase()); ok(S.onboardingData.inviteTeam?.id==='t1'&&S.onboardingData.athleteType==='team'&&!S.onboardingData.inviteErr,'registro: el código (aunque esté en minúscula) encuentra su equipo');
+    { const D2=JSON.parse(localStorage.getItem('__db')), c2=JSON.parse(JSON.stringify(D2.invites[code])); delete c2.team; D2.invites['OLDV-AAAA']=c2; localStorage.setItem('__db',JSON.stringify(D2));
+      await lookupInviteCode('OLDV-AAAA'); ok(!S.onboardingData.invite&&/No encontramos/.test(S.onboardingData.inviteErr||''),'registro: un código de equipo viejo (sin los datos del equipo) pide uno nuevo');
+      await lookupInviteCode(code); }
     await lookupInviteCode('NOEX-ISTE'); ok(!S.onboardingData.invite&&/No encontramos/.test(S.onboardingData.inviteErr||''),'registro: un código que no existe avisa');
     renewTeamInvite(); await wait(200); confirmModalConfirm(); await wait(1000); D=JSON.parse(localStorage.getItem('__db'));
     const code2=S._invite?.code; ok(!!code2&&code2!==code&&!D.invites[code]&&D.invites[code2]?.teamId==='t1','invitar: cambiar el código anula el anterior');

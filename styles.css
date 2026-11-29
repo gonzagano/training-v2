@@ -1776,25 +1776,46 @@ input[data-inh="1"]::placeholder{color:var(--text2);opacity:.75;font-weight:600}
 .tm-arch-p{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;font-size:15px}
 .tm-arch-p .abtn{font-size:13px;padding:6px 10px}
 /* Invitar jugadores (código + link por equipo) */
-.inv-box{display:flex;flex-direction:column;gap:10px}
-.inv-box .video-modal-title{margin-bottom:0}
-.inv-team{display:flex;align-items:center;gap:10px;font-size:15px}
-.inv-k{font-size:11px;font-weight:800;color:var(--text3);margin-top:4px}
-.inv-code{font-family:'Barlow Condensed',sans-serif;font-size:30px;font-weight:700;letter-spacing:.06em;user-select:all}
-.inv-link{font-size:13px;color:var(--text2);background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:8px 10px;word-break:break-all;user-select:all}
-.inv-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
-.inv-renew{align-self:flex-start;font-size:13px}
-.inv-exp{font-size:13px;font-weight:700;color:var(--amber)}
-.inv-one{font-size:11px;font-weight:800;color:var(--text3);border:1px solid var(--border2);border-radius:999px;padding:2px 8px}
-.ob-team-n small+b+small{margin-top:2px}
+.inv-box{display:flex;flex-direction:column;gap:12px}
+.inv-head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.inv-head .tm-crest,.inv-av{flex:none}
+.inv-head-t{min-width:0}
+.inv-box .video-modal-title{margin-bottom:2px;font-size:17px;font-weight:700}
+.inv-sub{font-size:13px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inv-av{width:44px;height:44px;border-radius:999px;background:var(--bg3);border:1px solid var(--border2);display:flex;align-items:center;justify-content:center;color:var(--text2)}
+.inv-box svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.inv-card{background:var(--bg3);border:1px solid var(--border2);border-radius:16px;padding:14px 14px 12px}
+.inv-k{font-size:11px;font-weight:700;color:var(--text3);letter-spacing:.04em}
+.inv-row{display:flex;align-items:center;gap:8px}
+.inv-code{flex:1;min-width:0;font-family:'Barlow Condensed',sans-serif;font-size:30px;font-weight:700;letter-spacing:.08em;line-height:1.15;user-select:all}
+.inv-ic{flex:none;width:40px;height:40px;border-radius:10px;border:1px solid var(--border2);background:var(--bg2);color:var(--text2);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.inv-ic:hover{color:var(--text);border-color:var(--accent-text)}
+.inv-ic:active{transform:scale(.94)}
+.inv-exp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--border2);font-size:13px;font-weight:600;color:var(--amber)}
+.inv-exp svg{width:16px;height:16px}
+.inv-one{margin-left:auto;font-size:11px;font-weight:700;color:var(--text2);border:1px solid var(--border2);border-radius:999px;padding:2px 8px}
+.inv-linkrow{border:1px solid var(--border2);border-radius:10px;padding:4px 4px 4px 12px}
+.inv-linkrow .inv-ic{width:34px;height:34px;border:none;background:none}
+.inv-link{flex:1;min-width:0;font-size:13px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inv-share{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;font-size:15px;font-weight:700}
+.inv-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.inv-txt{background:none;border:none;padding:6px 0;font:inherit;font-size:13px;font-weight:600;color:var(--text2);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.inv-txt:hover{color:var(--text)}
 /* Registro del jugador con el código de su equipo */
+.wellness-card.ob-card{padding:16px 0 0}
+.ob-card .wellness-title{padding:0 16px}
 .ob-code{display:flex;gap:8px}
 .ob-code .auth-inp{flex:1;min-width:0}
 .ob-err{font-size:13px;color:var(--red);margin-top:6px}
-.ob-team{display:flex;align-items:center;gap:12px;border:1px solid var(--border2);border-radius:16px;padding:10px 12px;background:var(--bg3)}
-.ob-team-n{flex:1;min-width:0;display:flex;flex-direction:column}
-.ob-team-n small{font-size:11px;font-weight:800;color:var(--text3)}
-.ob-team-n b{font-size:15px}
+.ob-team{display:flex;align-items:center;gap:14px;border:1px solid var(--border2);border-radius:16px;padding:14px;background:var(--bg3)}
+.ob-team .tm-crest,.ob-team .inv-av{flex:none}
+.ob-team .inv-av{width:52px;height:52px}
+.ob-team .inv-av svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ob-team-n{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ob-team-n small{font-size:11px;font-weight:700;color:var(--text3);letter-spacing:.04em}
+.ob-team-n b{font-size:17px;line-height:1.2;overflow-wrap:anywhere}
+.ob-team-n span{font-size:13px;color:var(--text2)}
+.ob-team .inv-txt{align-self:flex-start;flex:none}
 /* Jugador con acceso pausado */
 #paused-screen{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)}
 .ps-box{max-width:340px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
