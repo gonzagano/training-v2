@@ -191,8 +191,8 @@
       S.userData.onboardingComplete=false; S.onboardingData={lastName:'Meier',firstName:'Matias',age:'16',height:'176',weight:'71'}; S.currentView='onboarding';
       S.onboardingStep=2; renderAll(); await wait(300);
       ok(!document.querySelector('#main .abtn-d')&&!!document.querySelector('#main .ob-back'),'primer uso: "Atrás" es un botón secundario, no rojo');
-      const next=[...document.querySelectorAll('#main .ob-nav .wellness-submit')].pop(); ok(!!next&&next.disabled,'primer uso: Continuar bloqueado hasta elegir el tipo de atleta');
-      const ch=document.querySelector('#main .ob-choice'); ok(ch&&ch.tagName==='BUTTON'&&ch.getAttribute('role')==='radio','primer uso: el tipo de atleta se elige con botones reales');
+      const next=[...document.querySelectorAll('#main .ob-nav .wellness-submit')].pop(); ok(!!next&&next.disabled,'primer uso: Continuar bloqueado hasta poner el código de invitación');
+      ok(!!document.getElementById('ob-code')&&!document.querySelector('#main .ob-choice')&&!document.querySelector('#main select'),'primer uso: se entra con el código del entrenador (sin lista de clubes ni tipo de atleta)');
       S.onboardingData.athleteType='individual'; S.onboardingStep=4; renderAll(); await wait(300);
       ok(document.querySelectorAll('#main .ob-sum > div').length===6&&/16 años/.test(document.querySelector('#main .ob-sum').innerText),'primer uso: resumen final en 6 filas');
       const b=document.querySelector('#main .ob-back'), f=document.getElementById('onboarding-finish-btn'); ok(b&&f&&Math.abs(b.getBoundingClientRect().height-f.getBoundingClientRect().height)<2,'primer uso: Atrás y Finalizar con la misma altura');

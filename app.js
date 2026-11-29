@@ -2499,61 +2499,26 @@ function renderOnboardingStep1(d) {
   </div>`;
 }
 
+// Multi-entrenador, paso 4: el registro es SIEMPRE con el código (o link) que pasa el entrenador.
+// El código dice qué es: de equipo (se suma a ese plantel) o de atleta individual (queda en el
+// espacio de ese entrenador). Ya no hay lista de clubes ni "tipo de atleta" para elegir.
 function renderOnboardingStep2(d) {
+  const inv = d.invite, t = d.inviteTeam;
+  const posField = sport => { const po = getPositionOptionsForSport(sport); return `<div><label class="eval-lbl">Posición</label>${po
+    ? `<select class="auth-inp" style="margin:0" onchange="setOnboardingField('position',this.value);renderMain()"><option value="">Seleccionar...</option>${po.map(p=>`<option value="${p}" ${d.position===p?'selected':''}>${p}</option>`).join('')}</select>`
+    : `<input class="auth-inp" style="margin:0" type="text" value="${escHtml(d.position||'')}" oninput="setOnboardingField('position',this.value)" onblur="renderMain()" placeholder="Ej: Base, Alero...">`}</div>`; };
   let html = `<div class="wellness-card">
-    <div class="wellness-title">¿Qué tipo de atleta sos?</div>
-        <div class="ob-choices" role="radiogroup" aria-label="Tipo de atleta">
-      <button type="button" role="radio" aria-checked="${d.athleteType==='individual'}" class="ob-choice ${d.athleteType==='individual'?'on':''}" onclick="selectAthleteType('individual')">
-        <b>Atleta individual</b><small>No pertenezco a ningún equipo</small>
-      </button>
-      <button type="button" role="radio" aria-checked="${d.athleteType==='team'}" class="ob-choice ${d.athleteType==='team'?'on':''}" onclick="selectAthleteType('team')">
-        <b>Atleta de equipo</b><small>Formo parte de un equipo</small>
-      </button>
-    </div>`;
-
-  if (d.athleteType === 'individual') {
-    html += `<div style="padding:0 16px 16px;display:flex;flex-direction:column;gap:12px">
+    <div class="wellness-title">${!inv ? 'Código de invitación' : inv.type==='team' ? 'Tu equipo' : 'Tu entrenador'}</div>
+    <div style="padding:0 16px 16px;display:flex;flex-direction:column;gap:12px">`;
+  if(!inv) html += `<div><div class="ob-code"><input class="auth-inp" id="ob-code" aria-label="Código de invitación" style="margin:0" value="${escHtml(d.inviteCode||'')}" placeholder="Ej: EDLP-7Q4K" autocapitalize="characters" autocomplete="off" onkeydown="if(event.key==='Enter')lookupInviteCode()"><button class="abtn abtn-p" onclick="lookupInviteCode()">Buscar</button></div>
+      ${d.inviteErr ? `<div class="ob-err" role="alert">${escHtml(d.inviteErr)}</div>` : ''}</div>`;
+  else if(inv.type==='team') html += `<div class="ob-team">${teamCrestHtml(t, 44)}<div class="ob-team-n"><small>Te sumás a</small><b>${escHtml(teamLabel(t))}</b></div><button class="abtn" onclick="clearInviteTeam()">Cambiar</button></div>${posField(t.sport||'')}`;
+  else html += `<div class="ob-team"><div class="ob-team-n"><small>Te invitó</small><b>${escHtml(inv.coachName || 'Tu entrenador')}</b><small>Atleta individual</small></div><button class="abtn" onclick="clearInviteTeam()">Cambiar</button></div>
       <div><label class="eval-lbl">Deporte</label><select class="auth-inp" style="margin:0" onchange="setOnboardingField('sport',onSportSelect(this));setOnboardingField('position','');renderMain()">${sportOptionsHtml(d.sport)}</select></div>
-      <div><label class="eval-lbl">Posición</label>${(()=>{ const po=getPositionOptionsForSport(d.sport); return po
-        ? `<select class="auth-inp" style="margin:0" onchange="setOnboardingField('position',this.value);renderMain()"><option value="">Seleccionar...</option>${po.map(p=>`<option value="${p}" ${d.position===p?'selected':''}>${p}</option>`).join('')}</select>`
-        : `<input class="auth-inp" style="margin:0" type="text" value="${d.position||''}" oninput="setOnboardingField('position',this.value)" onblur="renderMain()" placeholder="Ej: Base, Alero...">`; })()}</div>
-    </div>`;
-  } else if (d.athleteType === 'team') {
-    const instMap = getInstitutionsFromTeams();
-    const instNames = Object.keys(instMap).sort();
-    html += `<div style="padding:0 16px 16px;display:flex;flex-direction:column;gap:12px">
-      <div><label class="eval-lbl">Equipo</label>
-        <select class="auth-inp" style="margin:0" onchange="selectInstitution(this.value)">
-          <option value="">Seleccionar...</option>
-          ${instNames.map(inst=>`<option value="${inst}" ${d.institution===inst?'selected':''}>${inst}</option>`).join('')}
-        </select>
-      </div>
-      ${!instNames.length?`<div style="font-size:13px;color:var(--text3)">Todavía no hay ningún equipo cargado — pedile a tu entrenador que cree uno primero.</div>`:''}
-      ${d.institution ? `<div><label class="eval-lbl">Categoría</label>
-        <select class="auth-inp" style="margin:0" onchange="onboardingCategoryChange(this.value)">
-          <option value="">Seleccionar...</option>
-          ${[...instMap[d.institution].categories].sort().map(c=>`<option value="${c}" ${d.category===c?'selected':''}>${c}</option>`).join('')}
-          <option value="__nueva__" ${d.category==='__nueva__'?'selected':''}>+ Otra categoría</option>
-        </select>
-      </div>` : ''}
-      ${d.category==='__nueva__' ? `<div><label class="eval-lbl">Nombre de la categoría</label>
-        <input class="auth-inp" style="margin:0" type="text" value="${d.categoryCustom||''}" oninput="setOnboardingField('categoryCustom',this.value)" placeholder="Ej: Sub-19">
-      </div>` : ''}
-      ${d.institution ? (()=>{
-        const sport = instMap[d.institution]?.sport||'';
-        const posOpts = getPositionOptionsForSport(sport);
-        return `<div><label class="eval-lbl">Posición</label>
-          ${posOpts ? `<select class="auth-inp" style="margin:0" onchange="setOnboardingField('position',this.value)">
-            <option value="">Seleccionar...</option>
-            ${posOpts.map(p=>`<option value="${p}" ${d.position===p?'selected':''}>${p}</option>`).join('')}
-          </select>` : `<input class="auth-inp" style="margin:0" type="text" value="${d.position||''}" oninput="setOnboardingField('position',this.value)" placeholder="Ej: Base, Alero...">`}
-        </div>`;
-      })() : ''}
-    </div>`;
-  }
+      ${posField(d.sport)}`;
+  html += `</div>`;
 
-  const teamCategoryOk = d.category && (d.category!=='__nueva__' || !!(d.categoryCustom||'').trim());
-  const canContinue = d.athleteType==='individual' ? !!(d.sport && d.position) : d.athleteType==='team' ? !!(d.institution && teamCategoryOk && d.position) : false;
+  const canContinue = inviteStepOk(d);
   html += `<div class="ob-nav">
     <button class="abtn ob-back" onclick="onboardingPrev()">Atrás</button>
     <button class="wellness-submit" ${canContinue?'':'disabled'} onclick="onboardingNext()">Continuar</button>
@@ -2578,7 +2543,7 @@ function renderOnboardingStep3(d) {
 }
 
 function renderOnboardingStep4(d) {
-  const typeLabel = (d.athleteType==='individual' ? ['Individual', d.sport, d.position] : [d.institution, d.category==='__nueva__' ? d.categoryCustom : d.category]).filter(Boolean).join(' · ') || '—';
+  const typeLabel = (d.athleteType==='individual' ? ['Individual', d.sport, d.position] : [teamLabel(d.inviteTeam), d.position]).filter(Boolean).join(' · ') || '—';
   const injCount = Object.keys(S.injuries).length;
   return `<div class="wellness-card">
     <div class="wellness-title">Confirmá tus datos</div>
@@ -2601,41 +2566,56 @@ function renderOnboardingStep4(d) {
 function setOnboardingField(key, val) { S.onboardingData[key] = val; }
 window.setOnboardingField = setOnboardingField;
 
-async function selectAthleteType(type) {
-  S.onboardingData.athleteType = type;
-  renderMain();
-  if(type==='team') {
-    // Recargamos los equipos justo en este momento (no solo al loguearse),
-    // por si el admin acaba de crear o editar un equipo hace instantes.
+// ── INVITACIONES (multi-entrenador, paso 4) ──
+// invites/{CÓDIGO} = {type:'team'|'athlete', teamId?, spaceId, expiresAt, usedBy?}: se lee de a uno
+// por código (las reglas no dejan listarlos ni leer uno vencido), así nadie ve los equipos de otros.
+// El link es <app>/?equipo=CÓDIGO.
+const normInviteCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0, 16);
+const inviteStepOk = d => d.invite?.type==='team' ? !!(d.inviteTeam && d.position) : d.invite ? !!(d.sport && d.position) : false;
+async function lookupInviteCode(code) {
+  const d = S.onboardingData; if(!d) return;
+  code = normInviteCode(code ?? document.getElementById('ob-code')?.value);
+  Object.assign(d, {inviteCode: code, inviteErr: '', invite: null, inviteTeam: null, athleteType: ''});
+  if(code) {
     try {
-      const tSnap = await getDocs(collection(db,'teams'));
-      S.teams = splitArchived(tSnap.docs.map(d=>({id:d.id, ...d.data()})));
-      renderMain();
-    } catch(e) {}
+      const snap = await getDoc(doc(db, 'invites', code));
+      const inv = snap.exists() ? snap.data() : null;
+      if(!inv || !(inv.expiresAt > Date.now())) throw new Error('none');
+      if(inv.type==='athlete') {
+        if(inv.usedBy) throw new Error('used');
+        Object.assign(d, {invite: {code, ...inv}, athleteType: 'individual', sport: d.sport || inv.sport || ''});
+      } else {
+        const tSnap = await getDoc(doc(db, 'teams', inv.teamId));
+        if(!tSnap.exists() || tSnap.data().archived) throw new Error('none');
+        const t = {id: tSnap.id, ...tSnap.data()};
+        Object.assign(d, {invite: {code, ...inv, type: 'team'}, inviteTeam: t, athleteType: 'team', institution: t.institution || t.name, category: t.category || ''});
+      }
+    } catch(e) {
+      d.inviteErr = e.message==='used' ? 'Este código ya se usó. Pedile uno nuevo a tu entrenador.' : 'No encontramos ese código o ya venció. Pedile uno nuevo a tu entrenador.';
+    }
   }
-}
-window.selectAthleteType = selectAthleteType;
-
-function selectInstitution(inst) { S.onboardingData.institution = inst; S.onboardingData.category = ''; S.onboardingData.categoryCustom=''; renderMain(); }
-function onboardingCategoryChange(val) {
-  S.onboardingData.category = val;
-  if(val!=='__nueva__') S.onboardingData.categoryCustom='';
   renderMain();
 }
-window.onboardingCategoryChange=onboardingCategoryChange;
-window.selectInstitution = selectInstitution;
+function clearInviteTeam() {
+  Object.assign(S.onboardingData, {invite: null, inviteTeam: null, inviteCode: '', athleteType: '', institution: '', category: '', position: ''});
+  try { localStorage.removeItem('gm-invite'); } catch(e) {}
+  renderMain();
+}
+window.lookupInviteCode = lookupInviteCode; window.clearInviteTeam = clearInviteTeam; window.normInviteCode = normInviteCode;
+// El link de invitación se guarda al abrir la app (antes de registrarse) y se limpia de la barra.
+try { const c = new URLSearchParams(location.search).get('equipo'); if(c) { localStorage.setItem('gm-invite', normInviteCode(c)); history.replaceState(history.state, '', location.pathname); } } catch(e) {}
 
 function onboardingNext() {
   const d = S.onboardingData;
   if (S.onboardingStep === 1 && (!d.lastName || !d.firstName || !d.age || !d.height || !d.weight)) {
     showToast('Completá todos los campos'); return;
   }
-  if (S.onboardingStep === 2) {
-    const ok = d.athleteType==='individual' ? (d.sport && d.position) : d.athleteType==='team' ? (d.institution && d.category) : false;
-    if (!ok) { showToast('Completá los datos de tu perfil'); return; }
-  }
+  if (S.onboardingStep === 2 && !inviteStepOk(d)) { showToast('Completá los datos de tu perfil'); return; }
   S.onboardingStep = Math.min(4, S.onboardingStep + 1);
   renderMain();
+  // Si llegó con el link de invitación, el código ya está guardado: se busca solo.
+  let saved = null; try { saved = localStorage.getItem('gm-invite'); } catch(e) {}
+  if(S.onboardingStep === 2 && saved && !d.invite) lookupInviteCode(saved);
 }
 window.onboardingNext = onboardingNext;
 
@@ -2694,22 +2674,25 @@ async function finishOnboarding() {
       athleteType: d.athleteType,
       onboardingComplete: true
     };
-    if (d.athleteType === 'individual') {
+    const inv = d.invite;
+    if(!inv || !(inv.expiresAt > Date.now())) throw new Error('el código de invitación venció. Pedile uno nuevo a tu entrenador');
+    if (inv.type === 'athlete') {
+      // Código de un solo uso: se marca antes de guardar el perfil (si ya se usó o venció, Firestore lo rechaza).
+      await updateDoc(doc(db, 'invites', inv.code), {usedBy: S.user.uid, usedAt: Date.now()});
       update.sport = d.sport;
       update.position = d.position;
       update.institution = null; update.category = null; update.teamId = null;
+      if(inv.spaceId) update.spaceId = inv.spaceId; // queda en el espacio del entrenador que lo invitó
     } else {
-      const finalCategory = d.category==='__nueva__' ? (d.categoryCustom||'').trim() : d.category;
-      const instMap = getInstitutionsFromTeams();
-      const sport = instMap[d.institution]?.sport || '';
-      update.institution = d.institution;
-      update.category = finalCategory;
-      update.sport = sport;
+      const joined = d.inviteTeam; // el equipo del código de invitación (paso 4)
+      if(!joined) throw new Error('falta el código de tu equipo');
+      update.institution = joined.institution || joined.name;
+      update.category = joined.category || '';
+      update.sport = joined.sport || '';
       update.position = d.position || null;
-      const teamId = await findOrCreateTeam(d.institution, finalCategory, sport);
+      const teamId = joined.id;
       update.teamId = teamId;
-      const joined = (S.teams||[]).find(t=>t.id===teamId);
-      if(joined?.spaceId) update.spaceId = joined.spaceId; // el jugador queda en el espacio del entrenador de su equipo
+      if(joined.spaceId) update.spaceId = joined.spaceId; // el jugador queda en el espacio del entrenador de su equipo
       // Vincular esta cuenta real (uid) al roster del equipo, sin romper
       // el campo `players` (nombres) que ya usa el editor de días de equipo.
       // memberUids se agrega con arrayUnion (atómico en el servidor) — antes
@@ -2750,6 +2733,7 @@ async function finishOnboarding() {
     // lo persistimos ya (vive en la colección /personal, no en /users).
     await saveToFirestore();
     S.userData = { ...S.userData, ...update };
+    try { localStorage.removeItem('gm-invite'); } catch(e) {}
     showToast('✓ Perfil completado');
     S.currentView = 'dashboard';
     renderBottomBar();
@@ -7155,6 +7139,7 @@ function renderTeamDetail(team) {
     <button class="snav-tab ${sub==='reporte'?'active':''}" onclick="setTeamSubview('reporte')">Informe</button>
   </div>`;
   if(S._teamSet?.id===team.id) html += renderTeamSettings(team);
+  if(S._invite?.kind==='team' && S._invite.teamId===team.id) html += renderInviteModal();
 
   if(sub==='wellness') html += renderGroupWellness(getTeamStatsMemberUids(team));
   else if(sub==='stats') html += renderGroupStats(getTeamStatsMemberUids(team));
@@ -8450,6 +8435,7 @@ function renderTeamRutina(team) {
     <div class="tp-actions">
       <select class="abtn" aria-label="Ordenar" onchange="setTeamSort(this.value)"><option value="estado">Ordenar: estado</option><option value="nombre" ${S.teamSort==='nombre'?'selected':''}>Ordenar: nombre</option></select>
       <button class="abtn${S._teamAddPlayer?' abtn-p':''}" onclick="toggleTeamAddPlayer()">+ Agregar jugador</button>
+      <button class="abtn abtn-p" id="tp-invite" onclick="openTeamInvite('${team.id}')">Invitar jugadores</button>
     </div>
   </div>`;
   if(S._teamAddPlayer) html += `<div class="tp-add"><input id="new-player-inp" placeholder="Nombre del jugador" onkeydown="if(event.key==='Enter')addPlayer('${team.id}')"><button class="abtn abtn-p" onclick="addPlayer('${team.id}')">Agregar</button></div>`;
@@ -8870,6 +8856,90 @@ function reactivateAsIndependent(uid) {
   }});
 }
 window.reactivateAsIndependent = reactivateAsIndependent;
+// ── Invitar jugadores (paso 4): un código por equipo; "Cambiar código" deja sin efecto el anterior ──
+const INVITE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I, que se confunden al dictarlos
+function newInviteCode(team) {
+  const pre = String(team.name||'').normalize('NFD').replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0, 4) || 'EQ';
+  const r = new Uint32Array(4); crypto.getRandomValues(r);
+  return pre + '-' + Array.from(r, n => INVITE_CHARS.charAt(n % INVITE_CHARS.length)).join('');
+}
+// Todo código vence a las 24 h (lo hacen cumplir también las reglas de Firestore). El de equipo lo
+// usa todo el plantel dentro de ese plazo; el de atleta individual es de un solo uso.
+const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+async function freeInviteCode(seed) {
+  let code = newInviteCode(seed);
+  for(let i = 0; i < 5 && (await getDoc(doc(db, 'invites', code))).exists(); i++) code = newInviteCode(seed);
+  return code;
+}
+async function ensureTeamInvite(teamId, renew) {
+  const t = (S.teams||[]).find(x=>x.id===teamId); if(!t) return null;
+  if(t.inviteCode && t.inviteExpiresAt > Date.now() + 60000 && !renew) return {code: t.inviteCode, expiresAt: t.inviteExpiresAt};
+  const code = await freeInviteCode(t), expiresAt = Date.now() + INVITE_TTL_MS;
+  await setDoc(doc(db, 'invites', code), withSpace({type: 'team', teamId, createdAt: new Date().toISOString(), expiresAt}));
+  const old = t.inviteCode;
+  await updateDocSafe(doc(db, 'teams', teamId), {inviteCode: code, inviteExpiresAt: expiresAt});
+  if(old && old!==code) await deleteDoc(doc(db, 'invites', old)).catch(()=>{});
+  [t, S.teamView?.id===teamId ? S.teamView : null].forEach(o => { if(o) { o.inviteCode = code; o.inviteExpiresAt = expiresAt; } });
+  return {code, expiresAt};
+}
+const inviteLink = code => location.origin + '/?equipo=' + encodeURIComponent(code);
+function fmtExpiry(ms) {
+  const d = new Date(ms), now = new Date(), tom = new Date(now); tom.setDate(now.getDate() + 1);
+  const day = d.toDateString()===now.toDateString() ? 'hoy' : d.toDateString()===tom.toDateString() ? 'mañana' : d.toLocaleDateString('es-AR', {day:'numeric', month:'short'});
+  return `${day} a las ${d.toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit', hour12:false})}`;
+}
+async function openTeamInvite(teamId) {
+  S._invite = {kind: 'team', teamId, loading: true}; renderMain();
+  try { const r = await ensureTeamInvite(teamId); if(S._invite?.teamId===teamId) S._invite = {kind: 'team', teamId, ...r}; }
+  catch(e) { S._invite = null; showToast('No se pudo crear la invitación'); }
+  renderMain();
+}
+// Atleta individual: un código nuevo cada vez, de un solo uso, que vence a las 24 h.
+async function openAthleteInvite() {
+  S._invite = {kind: 'athlete', loading: true}; renderMain();
+  try {
+    const code = await freeInviteCode({name: 'ATL'}), expiresAt = Date.now() + INVITE_TTL_MS;
+    await setDoc(doc(db, 'invites', code), withSpace({type: 'athlete', coachName: S.userData?.name || '', createdAt: new Date().toISOString(), expiresAt, usedBy: null}));
+    if(S._invite?.kind==='athlete') S._invite = {kind: 'athlete', code, expiresAt};
+  } catch(e) { S._invite = null; showToast('No se pudo crear la invitación'); }
+  renderMain();
+}
+function closeTeamInvite() { S._invite = null; renderMain(); }
+function renderInviteModal() {
+  const st = S._invite, team = st.kind==='team' ? (S.teams||[]).find(t=>t.id===st.teamId) : null, link = st.code ? inviteLink(st.code) : '';
+  return `<div class="video-modal open" id="inv-ov" onclick="if(event.target===this)closeTeamInvite()">
+  <div class="video-modal-box inv-box" role="dialog" aria-modal="true" aria-labelledby="inv-title">
+    <div class="video-modal-title" id="inv-title">${team ? 'Invitar jugadores' : 'Invitar atleta'}</div>
+    <div class="inv-team">${team ? `${teamCrestHtml(team, 36)}<b>${escHtml(teamLabel(team))}</b>` : `<b>Atleta individual</b><span class="inv-one">un solo uso</span>`}</div>
+    ${st.loading ? skelHtml('list', 1) : `<div class="inv-k">Código</div><div class="inv-code" id="inv-code">${escHtml(st.code)}</div>
+    <div class="inv-k">Link</div><div class="inv-link">${escHtml(link)}</div>
+    <div class="inv-exp" id="inv-exp">Vence ${fmtExpiry(st.expiresAt)}</div>
+    <div class="inv-btns"><button class="abtn abtn-p" onclick="shareTeamInvite()">Compartir link</button><button class="abtn" onclick="copyTeamInvite()">Copiar link</button></div>
+    ${team ? `<button class="abtn inv-renew" onclick="renewTeamInvite()">Cambiar código</button>` : ''}`}
+    <div class="video-modal-btns"><button class="abtn" onclick="closeTeamInvite()">Listo</button></div>
+  </div></div>`;
+}
+async function copyTeamInvite() {
+  const link = inviteLink(S._invite?.code||'');
+  try { await navigator.clipboard.writeText(link); showToast('✓ Link copiado'); } catch(e) { showToast(link); }
+}
+async function shareTeamInvite() {
+  const st = S._invite; if(!st?.code) return;
+  const t = st.kind==='team' ? (S.teams||[]).find(x=>x.id===st.teamId) : null, link = inviteLink(st.code);
+  const text = (t ? `Sumate a ${teamLabel(t)} en G-Metrics.` : 'Te invito a G-Metrics.') + ` Tu código es ${st.code} (vence ${fmtExpiry(st.expiresAt)}).`;
+  if(navigator.share) { try { await navigator.share({title: 'G-Metrics', text, url: link}); return; } catch(e) { if(e?.name==='AbortError') return; } }
+  window.open('https://wa.me/?text=' + encodeURIComponent(text + ' ' + link), '_blank', 'noopener');
+}
+function renewTeamInvite() {
+  const teamId = S._invite?.teamId; if(!teamId) return;
+  showConfirmModal({message: 'Se crea un código nuevo y el link anterior deja de funcionar. Los jugadores que ya se sumaron siguen en el equipo.', confirmLabel: 'Cambiar código', onConfirm: async () => {
+    try { const r = await ensureTeamInvite(teamId, true); S._invite = {kind: 'team', teamId, ...r}; renderMain(); showToast('✓ Código nuevo'); }
+    catch(e) { showToast('No se pudo cambiar el código'); }
+  }});
+}
+window.openTeamInvite = openTeamInvite; window.openAthleteInvite = openAthleteInvite; window.closeTeamInvite = closeTeamInvite; window.copyTeamInvite = copyTeamInvite;
+window.shareTeamInvite = shareTeamInvite; window.renewTeamInvite = renewTeamInvite; window.ensureTeamInvite = ensureTeamInvite; window.fmtExpiry = fmtExpiry;
+
 // "Archivados" al final de la lista de Equipos: cada equipo con sus jugadores pausados.
 function archivedTeamsHtml() {
   const arch = S.archivedTeams||[]; if(!arch.length) return '';
@@ -10391,7 +10461,7 @@ window.saveTeamDayBlocks=saveTeamDayBlocks;
 
 
 async function openTeam(id) {
-  S.teamSubview='rutina'; S._teamSet=null;
+  S.teamSubview='rutina'; S._teamSet=null; S._invite=null;
   S.currentView='teams';
   // Mostramos "Cargando…" en vez del equipo viejo cacheado mientras se trae
   // la versión fresca de Firestore. Antes se mostraba la copia vieja YA
@@ -10951,8 +11021,9 @@ window.BODY_ZONES = BODY_ZONES;
 // ── ATLETAS (individuales, sin equipo) ─────────────────────────
 function renderAtletas() {
   if (S.atletaView) return renderAtletaDetail(S.atletaView);
+  const invHtml = S._invite?.kind==='athlete' ? renderInviteModal() : '';
 
-  let html = `<div class="pg-head"><div class="pg-head-t">Atletas</div><button class="abtn abtn-p" onclick="openNewAthleteModal()">+ Nuevo atleta</button><div class="pg-head-x"><button class="abtn" onclick="openAxonImport()">Importar del Axon</button><button class="abtn" onclick="adminGoCompare('ind')">Comparar atletas</button></div></div>`;
+  let html = `<div class="pg-head"><div class="pg-head-t">Atletas</div><button class="abtn abtn-p" onclick="openNewAthleteModal()">+ Nuevo atleta</button><button class="abtn" id="ath-invite" onclick="openAthleteInvite()">Invitar con link</button><div class="pg-head-x"><button class="abtn" onclick="openAxonImport()">Importar del Axon</button><button class="abtn" onclick="adminGoCompare('ind')">Comparar atletas</button></div></div>` + invHtml;
 
   if (!S.adminAthletesLoaded) {
     ensureAdminAthletes().then(renderMain);

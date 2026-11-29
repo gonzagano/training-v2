@@ -347,7 +347,8 @@
     goBackFromAthleteDetail(); await wait(400); }
   // ── comparar atletas: de 2 a 6, saltos y fuerza separados, promedio, evolución ──
   { await ensureAdminAthletes(); await ensureGroupPersonalData(S.adminAthletes.map(a=>a.uid));
-    const mk=(b,st)=>[120,90,60,30].map(n=>{const d=new Date(); d.setDate(d.getDate()-n); return d.toISOString().slice(0,10);}).map((d,i)=>({date:d,height:+(b+st*i).toFixed(1)}));
+    // el 15 de cada uno de los últimos 4 meses: cada test en un mes distinto, sea cual sea el día de hoy
+    const mk=(b,st)=>[4,3,2,1].map(n=>{const d=new Date(); d.setDate(15); d.setMonth(d.getMonth()-n); return toLocalDateStr(d);}).map((d,i)=>({date:d,height:+(b+st*i).toFixed(1)}));
     [['u0',38,0.7,110,71],['u1',35,0.6,85,92],['u2',37,0.5,120,84],['u3',34,0.3,95,78]].forEach(([uid,c,st,sq,w],k)=>{ const a=S.adminAthletes.find(x=>x.uid===uid); if(!a) return; a.weight=w; a._personal=a._personal||{}; a._personal.evals={cmj:mk(c,st), sj:k===1?[]:mk(c-3,st), rm_sentadilla:[{date:'2026-08-20',height:sq}]}; });
     S.compareUids=[]; S.compareScope='all'; S.compareStrengthRel=false; S.compareMode='last';
     switchView('atletas'); await wait(800); const cb=document.querySelector('#main button[onclick="adminGoCompare(\'ind\')"]'); ok(!!cb,'Atletas: botón Comparar atletas');
@@ -573,13 +574,15 @@
     const b=[...document.querySelectorAll('button')].find(x=>/Importar del Axon/.test(x.textContent)); ok(!!b,'Evaluaciones del equipo: botón Importar del Axon');
     if(b){ b.click(); await wait(300);
       const mk=(sur,first,rows)=>new File([new Uint8Array([...[sur+'_[',first,'','180','Fecha,Hora,Tipo,Piso,Vuelo,Altura,Velocidad,Q,"A Caida"',...rows].join('\r\n')].map(c=>c.charCodeAt(0)&255))], sur+'.atl');
-      await axonFilesChosen({files:[mk('MEIER','Matias',['15/10/26,20:09:14,CMJ," ",576,"40,6","2,82"," ",','15/10/26,20:09:20,CMJ," ",584,"41,8","2,86"," ",']), mk('FANTASMA','Juan',['15/10/26,20:09:14,CMJ," ",576,"40,6","2,82"," ",'])]}); await wait(500);
+      // fecha relativa a hoy (hace 9 días): una fija chocaba con los tests de otras pruebas según el día
+      const axD=new Date(); axD.setDate(axD.getDate()-9); const axIso=toLocalDateStr(axD), axTxt=axIso.slice(8,10)+'/'+axIso.slice(5,7)+'/'+axIso.slice(2,4);
+      await axonFilesChosen({files:[mk('MEIER','Matias',[axTxt+',20:09:14,CMJ," ",576,"40,6","2,82"," ",',axTxt+',20:09:20,CMJ," ",584,"41,8","2,86"," ",']), mk('FANTASMA','Juan',[axTxt+',20:09:14,CMJ," ",576,"40,6","2,82"," ",'])]}); await wait(500);
       const tx=document.getElementById('axon-overlay').innerText; ok(/Reconocido/.test(tx)&&/no están en la app/.test(tx),'Axon: vista previa con reconocidos y los que no están en la app aparte');
       await confirmAxonImport(); await wait(600);
-      const d=JSON.parse(localStorage.getItem('__db')); const u=Object.entries(d.users).find(([,x])=>x.name==='Meier Matias'); const rec=u&&(d.personal[u[0]].evals?.cmj||[]).find(r=>r.date==='2026-10-15');
+      const d=JSON.parse(localStorage.getItem('__db')); const u=Object.entries(d.users).find(([,x])=>x.name==='Meier Matias'); const rec=u&&(d.personal[u[0]].evals?.cmj||[]).find(r=>r.date===axIso);
       ok(rec&&rec.height===41.8&&rec.attempts.length===2&&rec.src==='axon','Axon: guarda el mejor salto con los 2 intentos en el atleta correcto');
       ok(Object.keys(d.users).length===users0,'Axon: no crea atletas nuevos');
-      closeAxonImport(); openAxonImport(); await axonFilesChosen({files:[mk('MEIER','Matias',['15/10/26,20:09:14,CMJ," ",576,"40,6","2,82"," ",'])]}); await wait(400);
+      closeAxonImport(); openAxonImport(); await axonFilesChosen({files:[mk('MEIER','Matias',[axTxt+',20:09:14,CMJ," ",576,"40,6","2,82"," ",'])]}); await wait(400);
       ok(/Nada nuevo/.test(document.getElementById('axon-overlay').innerText),'Axon: importar dos veces no duplica'); closeAxonImport(); txtBad('evaluaciones equipo');
       // desde Atletas (sin equipo): reconoce a cualquier atleta de la app, de cualquier equipo
       S.teamView=null; S.atletaView=null; switchView('atletas'); await wait(900);
@@ -1098,6 +1101,36 @@
     const uv=splitPaused([{uid:'a',spaceId:sp},{uid:'b',spaceId:'sp-otro'},{uid:'c'}]).map(u=>u.uid).join();
     ok(tv==='a,c'&&uv==='a,c'&&inMySpace({spaceId:sp})&&!inMySpace({spaceId:'sp-otro'}),'espacios: no se ven equipos ni atletas de otro entrenador ('+tv+' / '+uv+')');
     S.archivedTeams=arch0; S.pausedAthletes=[]; }
+  // ── paso 4: invitaciones por código/link (el jugador ya no elige su club de una lista) ──
+  { switchView('teams'); await wait(400); openTeam('t1'); await wait(1500); setTeamSubview('rutina'); await wait(500);
+    ok(!!document.getElementById('tp-invite'),'plantel: botón "Invitar jugadores"');
+    document.getElementById('tp-invite')?.click(); await wait(1000);
+    const code=document.getElementById('inv-code')?.textContent||''; let D=JSON.parse(localStorage.getItem('__db'));
+    ok(/^[A-Z0-9]{1,4}-[A-Z2-9]{4}$/.test(code)&&D.invites?.[code]?.teamId==='t1'&&D.invites[code].spaceId===mySpaceId()&&D.teams.t1.inviteCode===code,'invitar: código del equipo guardado ('+code+')');
+    ok(new RegExp('\\?equipo='+code+'$').test(document.querySelector('.inv-link')?.textContent||''),'invitar: link con el código');
+    txtBad('invitar jugadores');
+    closeTeamInvite(); await openTeamInvite('t1'); await wait(300); ok(S._invite?.code===code,'invitar: abrirlo de nuevo muestra el mismo código');
+    { const ex=D.invites[code].expiresAt, left=ex-Date.now(); ok(D.invites[code].type==='team'&&left>23.9*3600e3&&left<=24*3600e3&&D.teams.t1.inviteExpiresAt===ex&&/Vence (hoy|mañana) a las/.test(document.getElementById('inv-exp')?.textContent||''),'invitar: el código vence a las 24 h y se muestra cuándo'); }
+    const od=S.onboardingData; S.onboardingData={};
+    await lookupInviteCode(code.toLowerCase()); ok(S.onboardingData.inviteTeam?.id==='t1'&&S.onboardingData.athleteType==='team'&&!S.onboardingData.inviteErr,'registro: el código (aunque esté en minúscula) encuentra su equipo');
+    await lookupInviteCode('NOEX-ISTE'); ok(!S.onboardingData.invite&&/No encontramos/.test(S.onboardingData.inviteErr||''),'registro: un código que no existe avisa');
+    renewTeamInvite(); await wait(200); confirmModalConfirm(); await wait(1000); D=JSON.parse(localStorage.getItem('__db'));
+    const code2=S._invite?.code; ok(!!code2&&code2!==code&&!D.invites[code]&&D.invites[code2]?.teamId==='t1','invitar: cambiar el código anula el anterior');
+    await lookupInviteCode(code); ok(!S.onboardingData.invite,'registro: el código viejo ya no sirve');
+    // vencido: no sirve para registrarse, y al abrir "Invitar" se crea uno nuevo solo
+    D=JSON.parse(localStorage.getItem('__db')); D.invites[code2].expiresAt=Date.now()-1000; localStorage.setItem('__db',JSON.stringify(D)); S.teams.find(t=>t.id==='t1').inviteExpiresAt=Date.now()-1000;
+    await lookupInviteCode(code2); ok(!S.onboardingData.invite&&/venció/.test(S.onboardingData.inviteErr||''),'registro: un código vencido no sirve');
+    closeTeamInvite(); await openTeamInvite('t1'); await wait(300); ok(!!S._invite?.code&&S._invite.code!==code2&&S._invite.expiresAt>Date.now(),'invitar: si el código venció, se crea uno nuevo al abrir');
+    closeTeamInvite(); S.teamView=null;
+    // atleta individual: link de un solo uso
+    switchView('atletas'); await wait(600); ok(!!document.getElementById('ath-invite'),'atletas: botón "Invitar con link"');
+    document.getElementById('ath-invite')?.click(); await wait(1000); D=JSON.parse(localStorage.getItem('__db'));
+    const ac=S._invite?.code||''; ok(/^ATL-[A-Z2-9]{4}$/.test(ac)&&D.invites[ac]?.type==='athlete'&&D.invites[ac].usedBy===null&&D.invites[ac].spaceId===mySpaceId()&&!!document.querySelector('#inv-ov .inv-one'),'invitar atleta: código de un solo uso en el espacio del profe ('+ac+')');
+    txtBad('invitar atleta');
+    await lookupInviteCode(ac); ok(S.onboardingData.invite?.type==='athlete'&&S.onboardingData.athleteType==='individual','registro: el código de atleta lo registra como individual');
+    D.invites[ac].usedBy='otro'; localStorage.setItem('__db',JSON.stringify(D));
+    await lookupInviteCode(ac); ok(!S.onboardingData.invite&&/ya se usó/.test(S.onboardingData.inviteErr||''),'registro: un código de atleta ya usado no sirve');
+    S.onboardingData=od; closeTeamInvite(); }
   // ── el logo tapa la espera: no se va mientras quede algo "cargando" (esqueleto gris) ──
   { const L=document.getElementById('loading');
     ok(L.style.display==='none','logo de carga: ya cargado, no queda tapando la app');
