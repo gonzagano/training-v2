@@ -512,6 +512,10 @@ body{background:var(--bg);color:var(--text);font-size:17px}
 .video-modal-box{background:var(--bg2);border:1px solid var(--border2);border-radius:var(--r);width:100%;max-width:400px;padding:18px;box-shadow:var(--sh-float);transform:translateY(8px) scale(.97);transition:transform .18s cubic-bezier(.2,.9,.3,1.1)}
 .video-modal.open .video-modal-box{transform:translateY(0) scale(1)}
 .video-modal-box.wide{max-width:900px}
+/* Video del ejercicio: casi de borde a borde en el celular; en la compu, grande pero sin pasarse del alto de la pantalla */
+#video-overlay{padding:8px}
+#video-overlay .video-modal-box{max-width:min(820px,calc((100vh - 170px)*16/9));padding:12px}
+@media(min-width:600px){#video-overlay{padding:20px}#video-overlay .video-modal-box{padding:18px}}
 
 /* ── PROGRESSION TABLE (semanas en horizontal) ── */
 .prog-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--rsm)}
@@ -1926,8 +1930,6 @@ input[data-inh="1"]::placeholder{color:var(--text2);opacity:.75;font-weight:600}
 .chip-btn.edw-cur{border-color:var(--accent)}
 .wkr-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
 .wkr-row .auth-inp{margin:4px 0 0}
-.vt-sb{position:absolute;top:0;bottom:0;left:50%;height:100%;aspect-ratio:16/9;transform:translateX(-50%);background-repeat:no-repeat}
-.vt-has-sb img{display:none}
 .ex-row.wk-off{flex-wrap:wrap}
 .ex-row > .wk-revive{flex:0 0 100%;padding:0 0 8px}
 
