@@ -383,6 +383,11 @@
     ok(!!row&&!!row.querySelector('.dup-tag')&&row.querySelector('.dup-tag').textContent.includes(before[0].sName),'el ejercicio repetido queda marcado con dónde más está');
     // uno que no está repetido no se marca y avisa normal
     openRoutineLib(blk.id,d3,0); await wait(250); addFromLib('lbi'); await wait(400);
+    // al buscar, tocar la miniatura abre el video sin agregar el ejercicio
+    { const keepV=S.videos.lbi; S.videos.lbi='https://youtu.be/abc123'; const n0=blk.categories[0].exercises.length;
+      openRoutineLib(blk.id,d3,0); await wait(250); const th=document.querySelector('#lib-list [data-thumb-video="lbi"]'); th&&th.click(); await wait(250);
+      ok(!!th&&document.getElementById('video-overlay').classList.contains('open')&&document.getElementById('lib-overlay').classList.contains('open')&&blk.categories[0].exercises.length===n0,'buscador: tocar la miniatura abre el video y no agrega el ejercicio');
+      closeVideoModal(); closeLib(); if(keepV) S.videos.lbi=keepV; else delete S.videos.lbi; await wait(150); }
     const nb=blk.categories[0].exercises.find(e=>e.libId==='lbi'); ok(!document.getElementById('rexrow-'+nb.id).querySelector('.dup-tag')&&/agregado/.test(document.getElementById('toast').textContent),'un ejercicio no repetido no se marca');
     ok(routineExOtherPlaces(S.editingRoutine,{id:'q',name:'PRESS  BANCA'}).length>=2,'reconoce el mismo ejercicio escrito con mayúsculas o espacios distintos');
     setRoutineCompare(true); await wait(500); ok(!!document.querySelector('#cmpex-'+added.id+' .dup-tag'),'vista horizontal: también lo marca'); setRoutineCompare(false);

@@ -4750,10 +4750,13 @@ window.renderCategoryFilterChips = renderCategoryFilterChips;
 // dibujado debajo de la miniatura real — si la imagen no carga (link roto,
 // video borrado), el onerror la saca y el ícono de abajo queda visible
 // solo, sin dejar un hueco roto.
-function libThumbnailHtml(videoUrl) {
+// Con video, tocar la miniatura lo abre (sin agregar el ejercicio): sirve para reconocerlo al buscar.
+function libThumbnailHtml(videoUrl, key, name) {
   const hasVideo = !!videoUrl;
   const thumbUrl = hasVideo ? getYouTubeThumbUrl(videoUrl) : '';
-  return `<div style="width:44px;height:44px;border-radius:10px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;overflow:hidden">
+  const nm = String(name||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
+  const open = hasVideo && key ? ` role="button" title="Ver video" aria-label="Ver video" onclick="event.stopPropagation();openVideoModal('${key}','${nm}',false)" data-thumb-video="${key}"` : '';
+  return `<div${open} style="${open?'cursor:pointer;':''}width:44px;height:44px;border-radius:10px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;overflow:hidden">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <line x1="4" y1="12" x2="20" y2="12"/><rect x="2" y="9" width="3" height="6" rx="1"/><rect x="19" y="9" width="3" height="6" rx="1"/>
       <rect x="6" y="7" width="2.5" height="10" rx="1"/><rect x="15.5" y="7" width="2.5" height="10" rx="1"/>
@@ -4832,7 +4835,7 @@ function renderLibList() {
   if(!items.length) { list.innerHTML=`<div class="empty-state">No se encontraron ejercicios</div>`; return; }
   list.innerHTML=items.map(ex=>`
     <div class="lib-item" onclick="addFromLib('${ex.id}')">
-      ${libThumbnailHtml(S.videos[ex.id])}
+      ${libThumbnailHtml(S.videos[ex.id], ex.id, ex.name)}
       <div style="flex:1;min-width:0">
         <div class="lib-item-name">${ex.name}</div>
         ${(ex.tags||[]).length?`<div class="lib-item-tags">${(ex.tags||[]).slice(0,2).join(' · ')}</div>`:''}
@@ -19136,7 +19139,7 @@ function renderLibViewBody() {
       return `
       <div style="display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--border);transition:background .15s"
            onmouseenter="this.style.background='var(--bg3)'" onmouseleave="this.style.background=''">
-        ${libThumbnailHtml(S.videos[ex.id])}
+        ${libThumbnailHtml(S.videos[ex.id], ex.id, ex.name)}
         <div style="flex:1;min-width:0">
           <div style="font-size:15px;font-weight:500" id="libname-${ex.id}">${ex.name}${missing.length?` <span style="font-size:11px;color:var(--amber);font-weight:700">${craftIconSvg('alert','var(--amber)',10)} sin categorizar</span>`:''}</div>
           <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
