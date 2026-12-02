@@ -10732,13 +10732,31 @@ async function setAthleteSport(uid, sport) {
 window.setAthleteSport=setAthleteSport;
 
 // ── CREAR ATLETA (desde Atletas) ───────────────────────────────
-// El profe carga los datos y la cuenta queda lista: usuario = mail, contraseña
-// = DNI (el atleta la cambia después desde Ajustes si quiere).
+// El profe carga los datos y la cuenta queda lista con una contraseña al azar que nadie
+// conoce: al atleta le llega un mail con un link para elegir la suya (paso 7, sin DNI).
 // La cuenta se crea con una SEGUNDA sesión de Firebase, aparte de la del profe:
 // con la sesión principal, Firebase dejaría logueado al atleta nuevo y sacaría
-// al profe de la app. El DNI NO se guarda en la base (es la contraseña).
+// al profe de la app.
+// Mail de Firebase con el link para elegir contraseña, en castellano y que vuelve a la app.
+async function sendSetPasswordMail(authInst, email) {
+  authInst.languageCode = 'es';
+  try { await sendPasswordResetEmail(authInst, email, {url: location.origin + '/'}); }
+  catch(e) { if(/continue-uri|unauthorized-domain/.test(e.code||'')) await sendPasswordResetEmail(authInst, email); else throw e; }
+}
+function randomPassword() { return Array.from(crypto.getRandomValues(new Uint8Array(18)), b=>b.toString(16).padStart(2,'0')).join(''); }
+// Desde la ficha: reenviarle al atleta el mail para elegir (o recuperar) su contraseña.
+function sendAthletePasswordMail(uid) {
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid) || (S.atletaView?.uid===uid ? S.atletaView : null);
+  const email = a?.email;
+  if(!email) { showToast('Este atleta no tiene mail cargado'); return; }
+  showConfirmModal({message:`Le mandamos a ${email} un mail con un link para elegir su contraseña.`, confirmLabel:'Mandar mail', onConfirm: async () => {
+    try { await sendSetPasswordMail(auth, email); showToast('✓ Mail enviado a '+email); }
+    catch(e) { showToast(e.code==='auth/too-many-requests' ? 'Demasiados mails seguidos — esperá unos minutos' : e.code==='auth/network-request-failed' ? 'No hay conexión a internet' : 'No se pudo mandar el mail'); }
+  }});
+}
+window.sendSetPasswordMail = sendSetPasswordMail; window.sendAthletePasswordMail = sendAthletePasswordMail;
 function openNewAthleteModal() {
-  S._newAth = {last:'',first:'',age:'',height:'',weight:'',teamId:'',sport:'',position:'',email:'',dni:''};
+  S._newAth = {last:'',first:'',age:'',height:'',weight:'',teamId:'',sport:'',position:'',email:''};
   renderNewAthleteForm();
   document.getElementById('newath-err').textContent = '';
   const b = document.getElementById('newath-save'); if(b) { b.disabled=false; b.textContent='Crear atleta'; }
@@ -10778,10 +10796,7 @@ function renderNewAthleteForm() {
       ? `<select class="auth-inp" style="margin:0" id="na-position" onchange="naSet('position',this.value)"><option value="">—</option>${posOpts.map(p=>`<option value="${p}" ${st.position===p?'selected':''}>${p}</option>`).join('')}</select>`
       : inp('position','text','Opcional'))}
     <div class="na-sep">Acceso</div>
-    <div class="na-grid2">
-      ${f('Mail (usuario)', inp('email','email','nombre@mail.com','autocomplete="off" autocapitalize="none"'))}
-      ${f('DNI (contraseña)', inp('dni','text','Solo números','inputmode="numeric" autocomplete="off"'))}
-    </div>`;
+    ${f('Mail', inp('email','email','nombre@mail.com','autocomplete="off" autocapitalize="none"'))}`;
 }
 async function saveNewAthlete() {
   const st = S._newAth; if(!st) return;
@@ -10790,13 +10805,11 @@ async function saveNewAthlete() {
   errEl.textContent = '';
   const last = capitalizeName((st.last||'').trim()), first = capitalizeName((st.first||'').trim());
   const email = (st.email||'').trim().toLowerCase();
-  const dni = String(st.dni||'').replace(/\D/g,'');
   const team = st.teamId ? (S.teams||[]).find(t=>t.id===st.teamId) : null;
   const sport = team ? canonicalSport(team.sport) : canonicalSport(st.sport);
   if(!last || !first) return fail('Falta el apellido o el nombre');
   if(!team && !sport) return fail('Elegí el deporte');
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('El mail no parece válido');
-  if(dni.length < 6) return fail('El DNI tiene que tener al menos 6 números');
   await ensureAdminAthletes();
   if((S.adminAthletes||[]).some(a=>(a.email||'').toLowerCase()===email)) return fail('Ya hay un atleta con ese mail');
   const btn = document.getElementById('newath-save'); if(btn) { btn.disabled=true; btn.textContent='Creando…'; }
@@ -10806,22 +10819,21 @@ async function saveNewAthlete() {
     athleteType: team?'team':'individual', sport: sport||'', position:(st.position||'').trim()||null,
     institution: team ? (team.institution||team.name) : null, category: team ? (team.category||'') : null, teamId: team ? team.id : null,
     onboardingComplete:true, createdByAdmin:true };
-  let secApp = null, uid = null;
+  let secApp = null, uid = null, mailOk = true;
   try {
     secApp = initializeApp(firebaseConfig, 'crear-atleta-'+Date.now());
     const secAuth = getAuth(secApp);
-    const cred = await createUserWithEmailAndPassword(secAuth, email, dni);
+    const cred = await createUserWithEmailAndPassword(secAuth, email, randomPassword());
     uid = cred.user.uid;
     // El perfil lo escribe la cuenta recién creada (igual que cuando un atleta
     // se registra solo) — así no depende de permisos especiales del profe.
-    // mustChangePassword: la contraseña inicial es el DNI (fácil de adivinar), así que
-    // la primera vez que entra la app le pide elegir una propia (requirePasswordChange).
-    try { await setDoc(doc(getFirestore(secApp),'users',uid), {...withSpace(data), mustChangePassword:true, createdAt:serverTimestamp()}); }
-    catch(e1) { await setDoc(doc(db,'users',uid), {...withSpace(data), mustChangePassword:true, createdAt:serverTimestamp()}); }
+    try { await setDoc(doc(getFirestore(secApp),'users',uid), {...withSpace(data), createdAt:serverTimestamp()}); }
+    catch(e1) { await setDoc(doc(db,'users',uid), {...withSpace(data), createdAt:serverTimestamp()}); }
+    try { await sendSetPasswordMail(secAuth, email); } catch(e) { console.error('Mail de contraseña', e); mailOk = false; }
     try { await fbSignOut(secAuth); } catch(e) {}
   } catch(e) {
     console.error('Crear atleta', e);
-    const msgs = {'auth/email-already-in-use':'Ese mail ya tiene una cuenta en la app','auth/invalid-email':'El mail no parece válido','auth/weak-password':'El DNI es muy corto para usarlo de contraseña (mínimo 6 números)','auth/network-request-failed':'No hay conexión a internet','auth/operation-not-allowed':'El registro con mail y contraseña está desactivado en Firebase','auth/too-many-requests':'Demasiados intentos seguidos — esperá unos minutos'};
+    const msgs = {'auth/email-already-in-use':'Ese mail ya tiene una cuenta en la app','auth/invalid-email':'El mail no parece válido','auth/network-request-failed':'No hay conexión a internet','auth/operation-not-allowed':'El registro con mail y contraseña está desactivado en Firebase','auth/too-many-requests':'Demasiados intentos seguidos — esperá unos minutos'};
     fail(uid ? 'La cuenta se creó pero no se pudo guardar el perfil. Avisame y lo reviso.' : (msgs[e.code] || 'No se pudo crear la cuenta. Probá de nuevo.'));
     if(btn) { btn.disabled=false; btn.textContent='Crear atleta'; }
     if(secApp) { try { await deleteApp(secApp); } catch(e2) {} }
@@ -10844,7 +10856,9 @@ async function saveNewAthlete() {
   if(Array.isArray(S.dashAthletes) && S.dashAthletes.length) S.dashAthletes.push(local);
   closeNewAthleteModal();
   renderMain();
-  showConfirmModal({title:'Atleta creado', message:`${name} ya puede entrar a la app. Usuario: ${email} · Contraseña: su DNI (${dni}). La primera vez que entre, la app le va a pedir que elija una contraseña propia.`});
+  showConfirmModal({title:'Atleta creado', message: mailOk
+    ? `Le mandamos a ${email} un mail con un link para elegir su contraseña. Si no le llega, que revise spam, o reenviáselo desde su ficha (Perfil → Acceso).`
+    : `${name} quedó creado, pero no se pudo mandar el mail para elegir contraseña. Reenviáselo desde su ficha (Perfil → Acceso).`});
 }
 window.openNewAthleteModal=openNewAthleteModal; window.closeNewAthleteModal=closeNewAthleteModal; window.closeNewAthleteIfOutside=closeNewAthleteIfOutside; window.naSet=naSet; window.saveNewAthlete=saveNewAthlete;
 
@@ -11919,6 +11933,7 @@ function renderPerfilTab(a) {
           ${S.teams.map(t=>`<option value="${t.id}" ${a.compareTeamId===t.id?'selected':''}>${escHtml(teamLabel(t))}</option>`).join('')}
         </select>
       </label>`:''}
+      ${a.email?`<div class="pf-f pf-wide"><span>Acceso</span><div class="pf-row" style="justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">${escHtml(a.email)}</span><button class="abtn" onclick="sendAthletePasswordMail('${uid}')">Mandar link de contraseña</button></div></div>`:''}
     </div>
   </div>`;
   const secHealth = (()=>{

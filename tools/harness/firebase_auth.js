@@ -35,6 +35,7 @@ export async function signInWithEmailAndPassword(){ throw {code:'auth/unsupporte
 export async function deleteUser(){}
 export const EmailAuthProvider = { credential(){ return {}; } };
 export async function reauthenticateWithCredential(){}
-export async function sendPasswordResetEmail(){}
+// Mails "enviados" para elegir contraseña: quedan anotados para que las pruebas los revisen.
+export async function sendPasswordResetEmail(auth, email, settings){ const l=JSON.parse(localStorage.getItem('__resetMails')||'[]'); l.push({email, lang:auth&&auth.languageCode||'', url:settings&&settings.url||''}); localStorage.setItem('__resetMails', JSON.stringify(l)); }
 // Cambiar contraseña: queda registrada para que las pruebas la puedan revisar.
 export async function updatePassword(user, pass){ if(String(pass||'').length < 6) throw {code:'auth/weak-password'}; localStorage.setItem('__lastPasswordSet', JSON.stringify({uid:user&&user.uid, pass:String(pass)})); }

@@ -223,36 +223,44 @@
     ok(!!document.querySelector('#exform-dups .dup-exact'),'nuevo ejercicio: avisa que ya existe');
     ni.value='zzqq'; ni.dispatchEvent(new Event('input',{bubbles:true})); await wait(200);
     ok(document.getElementById('exform-dups').innerHTML==='','nuevo ejercicio: sin parecidos no muestra nada'); closeExFormModal(); }
-  // ── crear atleta: mail + DNI, sin desloguear al profe ──
+  // ── crear atleta: solo mail (sin DNI), le llega el link para elegir contraseña, sin desloguear al profe ──
+  localStorage.removeItem('__resetMails');
   switchView('atletas'); await wait(1200);
   ok(!!document.querySelector('[onclick="openNewAthleteModal()"]'),'Atletas: botón "Crear nuevo atleta"');
   document.querySelector('[onclick="openNewAthleteModal()"]')?.click(); await wait(300);
   { const set=(id,v,ev='input')=>{ const el=document.getElementById(id); el.value=v; el.dispatchEvent(new Event(ev,{bubbles:true})); };
     set('na-last','gonzález'); set('na-first','maría'); set('na-age','22'); set('na-height','168'); set('na-weight','61');
     set('na-sport','Pádel','change'); await wait(200);
-    set('na-email','Maria.G@Mail.com'); set('na-dni','12');
-    await saveNewAthlete(); ok(/DNI/.test(document.getElementById('newath-err').innerText),'crear atleta: rechaza DNI corto');
-    set('na-dni','40.123.456'); await saveNewAthlete(); await wait(700);
+    ok(!document.getElementById('na-dni')&&!/DNI/.test(document.getElementById('newath-body').innerText),'crear atleta: ya no pide DNI');
+    set('na-email','Maria.G@Mail.com'); await saveNewAthlete(); await wait(700);
     const d2=JSON.parse(localStorage.getItem('__db')); const nu=Object.entries(d2.users).find(([,u])=>u.email==='maria.g@mail.com');
     ok(!!nu,'crear atleta: quedó su perfil guardado');
     if(nu){ const u=nu[1]; ok(u.name==='González María'&&u.sport==='Pádel'&&u.age===22&&u.height===168&&u.weight===61&&u.role==='athlete'&&u.onboardingComplete===true&&u.athleteType==='individual','crear atleta: datos correctos ('+JSON.stringify(u).slice(0,160)+')');
-      ok(!JSON.stringify(u).includes('40123456'),'crear atleta: el DNI no se guarda en la base');
-      ok(u.mustChangePassword===true,'crear atleta: queda marcado para elegir contraseña propia al primer ingreso'); }
-    ok(JSON.parse(localStorage.getItem('__authAccounts')||'{}')['maria.g@mail.com']?.pass==='40123456','crear atleta: contraseña = DNI (solo números)');
+      ok(!u.mustChangePassword,'crear atleta: no queda marcado para cambiar contraseña (la elige él por el link)'); }
+    { const pw=JSON.parse(localStorage.getItem('__authAccounts')||'{}')['maria.g@mail.com']?.pass||'';
+      ok(/^[0-9a-f]{36}$/.test(pw)&&!JSON.stringify(JSON.parse(localStorage.getItem('__db')).users).includes(pw),'crear atleta: contraseña al azar que no queda guardada en la base'); }
+    { const m=JSON.parse(localStorage.getItem('__resetMails')||'[]'); ok(m.length===1&&m[0].email==='maria.g@mail.com'&&m[0].lang==='es'&&/^https?:\/\/[^/]+\/$/.test(m[0].url),'crear atleta: le llega el mail para elegir contraseña, en castellano y con vuelta a la app ('+JSON.stringify(m)+')'); }
+    ok(/link para elegir su contraseña/.test(document.getElementById('confirm-modal-overlay')?.innerText||''),'crear atleta: el aviso dice que le llegó el link');
     ok(JSON.parse(localStorage.getItem('__testUser')||'{}').uid==='admin1'&&S.isAdmin===true,'crear atleta: el profe sigue logueado');
     ok(!document.getElementById('newath-overlay').classList.contains('open'),'crear atleta: se cierra el formulario');
     closeConfirmModal && closeConfirmModal(); await wait(300);
     ok(document.querySelectorAll('#atletas-list .ar-row').length===4&&document.getElementById('atletas-list').innerText.includes('González María'),'crear atleta: aparece en la lista');
     txtBad('atletas con atleta nuevo');
     // mismo mail otra vez → no duplica
-    openNewAthleteModal(); await wait(200); set('na-last','Otra'); set('na-first','Persona'); set('na-sport','Tenis','change'); await wait(150); set('na-email','maria.g@mail.com'); set('na-dni','40123456'); await saveNewAthlete(); await wait(300);
+    openNewAthleteModal(); await wait(200); set('na-last','Otra'); set('na-first','Persona'); set('na-sport','Tenis','change'); await wait(150); set('na-email','maria.g@mail.com'); await saveNewAthlete(); await wait(300);
     ok(document.getElementById('newath-err').innerText.length>0,'crear atleta: mail repetido da error'); closeNewAthleteModal();
     // con equipo: hereda el deporte y entra al plantel
-    openNewAthleteModal(); await wait(200); set('na-last','Sosa'); set('na-first','Leo'); set('na-teamId','t2','change'); await wait(200); set('na-email','leo@mail.com'); set('na-dni','39000111'); await saveNewAthlete(); await wait(700);
+    openNewAthleteModal(); await wait(200); set('na-last','Sosa'); set('na-first','Leo'); set('na-teamId','t2','change'); await wait(200); set('na-email','leo@mail.com'); await saveNewAthlete(); await wait(700);
     const d3=JSON.parse(localStorage.getItem('__db')); const lu=Object.entries(d3.users).find(([,u])=>u.email==='leo@mail.com');
     ok(lu&&lu[1].teamId==='t2'&&lu[1].athleteType==='team'&&lu[1].sport==='Handball','crear atleta de equipo: equipo y deporte');
     ok(lu&&d3.teams.t2.memberUids.includes(lu[0])&&d3.teams.t2.players.includes('Sosa Leo'),'crear atleta de equipo: sumado al plantel');
-    closeConfirmModal && closeConfirmModal(); }
+    closeConfirmModal && closeConfirmModal(); await wait(200);
+    // desde la ficha, el profe le reenvía el link para elegir contraseña
+    if(lu){ adminOpenAthlete(lu[0]); await wait(1200); setAtletaSubview('perfil'); await wait(800);
+      const b=document.querySelector(`[onclick="sendAthletePasswordMail('${lu[0]}')"]`); ok(!!b,'ficha: botón "Mandar link de contraseña"');
+      const n0=JSON.parse(localStorage.getItem('__resetMails')||'[]').length; b&&b.click(); await wait(200); document.getElementById('confirm-modal-confirm-btn').click(); await wait(400);
+      const m=JSON.parse(localStorage.getItem('__resetMails')||'[]'); ok(m.length===n0+1&&m[m.length-1].email==='leo@mail.com'&&m[m.length-1].lang==='es','ficha: le llega el mail a ese atleta ('+JSON.stringify(m[m.length-1])+')');
+      switchView('atletas'); await wait(800); } }
   // ── las fotos de perfil se agrandan al tocarlas (y no abren la ficha por error) ──
   { const u=S.dashAthletes?.[0]||S.adminAthletes[0]; const h=avatarHtml('X',null,38,'data:image/gif;base64,R0lGODlhAQABAAAAACw=',true); const tmp=document.createElement('div'); tmp.innerHTML=h; document.body.appendChild(tmp);
     const before=S.currentView; tmp.querySelector('img').click(); await wait(150); ok(!!document.querySelector('#photo-zoom img')&&S.currentView===before,'foto: se abre en grande'); document.getElementById('photo-zoom').click(); await wait(100); ok(!document.getElementById('photo-zoom'),'foto: se cierra tocando afuera'); tmp.remove();
