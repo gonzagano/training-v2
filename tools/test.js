@@ -25,6 +25,7 @@ const SCENARIOS = [
 ];
 const onlyArg = process.argv.find(a => a.startsWith('--only='));
 const SCRIPTS = onlyArg ? [onlyArg.slice(7) + '.js'] : ['regress.js', 'athlete.js', 'nav.js'];
+const NO_DOWNLOADS = {downloadBehavior: {policy: 'deny'}};
 const quick = process.argv.includes('--quick');
 
 (async () => {
@@ -74,8 +75,9 @@ const quick = process.argv.includes('--quick');
       const key = '__' + script.replace('.js', '');
       // Edge a veces se cierra solo después de varias pruebas: se lo vuelve a abrir y se sigue.
       let ctx, page;
-      try { ctx = await browser.createBrowserContext(); page = await ctx.newPage(); }
-      catch (e) { console.log('    (el navegador de prueba se cerró solo; lo vuelvo a abrir)'); killBrowser(); await launch(); ctx = await browser.createBrowserContext(); page = await ctx.newPage(); }
+      // sin esto, la prueba de "Descargar copia de todo" dejaba un .json vacío en Descargas en cada corrida
+      try { ctx = await browser.createBrowserContext(NO_DOWNLOADS); page = await ctx.newPage(); }
+      catch (e) { console.log('    (el navegador de prueba se cerró solo; lo vuelvo a abrir)'); killBrowser(); await launch(); ctx = await browser.createBrowserContext(NO_DOWNLOADS); page = await ctx.newPage(); }
       await page.setViewport({width: sc.width, height: sc.height, isMobile: !!sc.mobile, hasTouch: !!sc.mobile, deviceScaleFactor: 1});
       const consoleErrs = [];
       // con la ubicación del error (función y línea), para encontrarlo rápido
@@ -104,7 +106,8 @@ const quick = process.argv.includes('--quick');
         // si se colgó, en qué paso quedó
         try { const last = await page.evaluate(() => window.__lastOk); if (last) err += ' — última prueba que corrió: ' + last; } catch (e2) {}
       }
-      await ctx.close();
+      // si Edge se cerró solo, se informa como falla de esta batería en vez de cortar todo el testing sin decir dónde
+      try { await ctx.close(); } catch (e) { err = (err ? err + ' | ' : '') + 'el navegador de prueba se cerró: ' + e.message; }
       const fails = (res && res.fails) || [];
       const errs = [...((res && res.errs) || []), ...consoleErrs];
       const ok = !err && res && !fails.length && !errs.length;
