@@ -4757,10 +4757,7 @@ function libThumbnailHtml(videoUrl, key, name) {
   const nm = String(name||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
   const open = hasVideo && key ? ` role="button" title="Ver video" aria-label="Ver video" onclick="event.stopPropagation();openVideoModal('${key}','${nm}',false)" data-thumb-video="${key}"` : '';
   return `<div${open} style="${open?'cursor:pointer;':''}width:44px;height:44px;border-radius:10px;background:var(--accent-dim);display:flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;overflow:hidden">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="4" y1="12" x2="20" y2="12"/><rect x="2" y="9" width="3" height="6" rx="1"/><rect x="19" y="9" width="3" height="6" rx="1"/>
-      <rect x="6" y="7" width="2.5" height="10" rx="1"/><rect x="15.5" y="7" width="2.5" height="10" rx="1"/>
-    </svg>
+    <svg class="lm" width="28" height="28" aria-hidden="true"><use href="#gm-mark"/></svg>
     ${thumbUrl?`<img src="${thumbUrl}" alt="" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">`:''}
     ${hasVideo?`<div style="position:absolute;bottom:-2px;right:-2px;width:16px;height:16px;border-radius:50%;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center">
       <svg width="7" height="7" viewBox="0 0 24 24" fill="#fff"><polygon points="6 4 20 12 6 20"/></svg>
@@ -5500,8 +5497,10 @@ function routineExOtherPlaces(routine, ex) {
 function routineDupLabel(places) { return places.map(p=>p.sName+' · '+p.block).join(' / '); }
 function routineDupTag(routine, ex) {
   const pl = routineExOtherPlaces(routine, ex); if(!pl.length) return '';
-  const t = routineDupLabel(pl).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-  return `<span class="dup-tag" title="También en: ${t}">También en ${t}</span>`;
+  const e = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  // a la vista solo los días (con 4-5 días el detalle de bloques ocupaba media columna); el detalle queda al pasar el mouse
+  const days = [...new Set(pl.map(p=>p.sName))].join(', ');
+  return `<span class="dup-tag" title="También en: ${e(routineDupLabel(pl))}">También en ${e(days)}</span>`;
 }
 window.routineExOtherPlaces = routineExOtherPlaces; window.routineDupLabel = routineDupLabel;
 function getLibMainCategory(ex) {
@@ -15357,7 +15356,7 @@ function renderDaysCompare(routine) {
     ${weeks>1?`<span class="cmp-wk">${Array.from({length:weeks},(_,i)=>chip(W===i+1,`cmpSet('week',${i+1})`,'S'+(i+1))).join('')}</span>`:''}
     <span class="cmp-days">${names.map((n,i)=>chip(!st.closed[n],`cmpToggleDay(${i})`,esc(n))).join('')}</span></div>`;
   const open = names.filter(n=>!st.closed[n]);
-  const cols = names.map(n=>st.closed[n] ? '44px' : 'minmax(0,1fr)').join(' ');
+  const cols = names.map(n=>st.closed[n] ? '44px' : 'minmax(280px,1fr)').join(' ');
   h += `<div class="cmp-cols" style="--cmp-cols:${cols}">` + names.map((n,i)=>{
     if(st.closed[n]) return `<div class="cmp-strip" onclick="cmpToggleDay(${i})" title="Abrir ${esc(n)}"><span>${esc(n)}</span><i>+</i></div>`;
     const sn = q1(n);
@@ -15408,7 +15407,7 @@ function renderAtletaRoutineHoriz(a, routine, previewWeek) {
   const own = routine.ownerUid===a.uid;
   const today = getTodaysRoutineSession(names, a.routineAssignedDate, a.trainingWeekdays, n=>sessionDoneFor(a, a._personal?.history, computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate), n));
   const rel = toRoutineRelativeWeek(previewWeek, a);
-  const cols = names.map(()=> 'minmax(0,1fr)').join(' ');
+  const cols = names.map(()=> 'minmax(280px,1fr)').join(' ');
   return `<div class="cmp-cols cmp-ath" style="--cmp-cols:${cols};padding:10px 12px 12px">` + names.map(n=>{
     const sn = q1(n);
     const blocks = getVisibleRoutineBlocks(routine, n, a.teamId, a.position, a._personal?.personalExtras, rel);
@@ -19071,22 +19070,17 @@ function renderAthleteHome() {
 // ── LIBRARY VIEW ─────────────────────────────────────────────
 function renderLibraryView() {
   const allTags = [...new Set(S.library.flatMap(e=>e.tags||[]))].sort();
-  return `<div class="page-header" style="display:flex;align-items:flex-start;justify-content:space-between">
-    <div>
-      <div class="page-title">Biblioteca de ejercicios</div>
-      <div class="page-subtitle">${S.library.length} ejercicios · ${LIB_MAIN_CATEGORIES.length} categorías</div>
-    </div>
-    <button class="back-btn" data-back="admin-main" style="flex-shrink:0;margin-top:4px">‹</button>
+  // mismo encabezado que Atletas y Rutinas: volver a la izquierda, "+ Nuevo" a la derecha
+  return `<div class="team-detail-header">
+    <button class="back-btn" data-back="admin-main">‹</button>
+    <div class="team-detail-title">Biblioteca de ejercicios</div>
+    <button class="abtn abtn-p" onclick="addLibraryExercise()">+ Nuevo</button>
   </div>
 
-  <!-- Search + filter -->
-  <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-    <input id="lib-view-search" value="${S._libViewSearch||''}" placeholder="Buscar ejercicio..."
-      style="flex:1;min-width:160px;background:var(--bg3);border:1px solid var(--border2);border-radius:var(--rsm);padding:9px 13px;color:var(--text);font-size:15px;outline:none;font-family:inherit"
-      oninput="S._libViewSearch=this.value;updateLibViewResults()"
-      onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border2)'">
-    <button class="abtn abtn-p" onclick="addLibraryExercise()">+ Nuevo ejercicio</button>
-  </div>
+  <input id="lib-view-search" value="${attrEsc(S._libViewSearch||'')}" placeholder="Buscar entre ${S.library.length} ejercicios..."
+    style="width:100%;box-sizing:border-box;margin-bottom:12px;background:var(--bg3);border:1px solid var(--border2);border-radius:var(--rsm);padding:9px 13px;color:var(--text);font-size:15px;outline:none;font-family:inherit"
+    oninput="S._libViewSearch=this.value;updateLibViewResults()"
+    onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border2)'">
 
   <div id="lib-view-body">${renderLibViewBody()}</div>`;
 }
@@ -19151,21 +19145,21 @@ function renderLibViewBody() {
     ${items.map((ex,i)=>{
       const hasV=!!S.videos[ex.id];
       const missing = getMissingLibRules(ex.tags);
+      const canEdit = canEditLib(ex.id); // si lo puede editar, el link del video va en Editar y la miniatura ya lo abre: sin botón ▷ aparte (en celular le comía lugar al nombre)
       return `
-      <div style="display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--border);transition:background .15s"
-           onmouseenter="this.style.background='var(--bg3)'" onmouseleave="this.style.background=''">
+      <div class="lib-row">
         ${libThumbnailHtml(S.videos[ex.id], ex.id, ex.name)}
         <div style="flex:1;min-width:0">
-          <div style="font-size:15px;font-weight:500" id="libname-${ex.id}">${ex.name}${missing.length?` <span style="font-size:11px;color:var(--amber);font-weight:700">${craftIconSvg('alert','var(--amber)',10)} sin categorizar</span>`:''}</div>
+          <div style="font-size:15px;font-weight:500" id="libname-${ex.id}">${ex.name}${missing.length?` <span style="font-size:11px;color:var(--amber);font-weight:700">${craftIconSvg('alert','var(--amber)',10)} ${getExerciseMainCategory(ex.tags)?'falta subcategoría':'sin categorizar'}</span>`:''}</div>
           <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
             ${(ex.tags||[]).map(t=>`<span style="font-size:11px;padding:2px 7px;border-radius:999px;background:var(--accent-dim);color:var(--accent-text);border:1px solid var(--border2)">${t}</span>`).join('')}
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
-          <div class="ex-icon-btn ${hasV?'has-video':''}" data-videokey="${ex.id}" onclick="openVideoModal('${ex.id}','${ex.name}',true)" title="Video">
+          ${canEdit ? '' : `<div class="ex-icon-btn ${hasV?'has-video':''}" data-videokey="${ex.id}" onclick="openVideoModal('${ex.id}','${ex.name}',true)" title="Video">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-          </div>
-          ${canEditLib(ex.id) ? `<button class="abtn ic-btn" onclick="editLibraryExercise('${ex.id}')" title="Editar" aria-label="Editar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          </div>`}
+          ${canEdit ? `<button class="abtn ic-btn" onclick="editLibraryExercise('${ex.id}')" title="Editar" aria-label="Editar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
           <button class="abtn abtn-d ic-btn" onclick="deleteLibraryExercise('${ex.id}')" title="Borrar" aria-label="Borrar ${ex.name}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>` : ''}
         </div>
       </div>`;}).join('')}
@@ -19244,16 +19238,16 @@ function saveLibExerciseModal() {
 window.saveLibExerciseModal = saveLibExerciseModal;
 
 function deleteFromExFormModal() {
-  if(!S._exFormEditId) return;
-  showConfirmModal({message:'¿Eliminar este ejercicio de la biblioteca?', danger:true, confirmLabel:'Eliminar', onConfirm: () => {
-    S.library = S.library.filter(e=>e.id!==S._exFormEditId);
-    scheduleSave();
-    closeExFormModal();
-    showToast('Ejercicio eliminado');
-    renderMain();
-  }});
+  if(S._exFormEditId) deleteLibraryExercise(S._exFormEditId, closeExFormModal);
 }
 window.deleteFromExFormModal = deleteFromExFormModal;
+
+// En cuántas rutinas está (por su vínculo con la biblioteca): al borrarlo ahí sigue con su nombre,
+// pero pierde las categorías (gráfico de cargas, RM automático), así que se avisa antes.
+function libExerciseRoutineCount(id) {
+  return (S.routines||[]).filter(r=>Object.values(r.sessions||{}).some(bs=>(bs||[]).some(b=>(b.categories||[]).some(c=>(c.exercises||[]).some(e=>e.libId===id))))).length;
+}
+window.libExerciseRoutineCount = libExerciseRoutineCount;
 
 function addLibraryExercise() { openLibExerciseModal(null); }
 window.addLibraryExercise=addLibraryExercise;
@@ -19261,11 +19255,14 @@ window.addLibraryExercise=addLibraryExercise;
 function editLibraryExercise(id) { openLibExerciseModal(id); }
 window.editLibraryExercise=editLibraryExercise;
 
-function deleteLibraryExercise(id) {
+function deleteLibraryExercise(id, onDone) {
   if(!canEditLib(id)) return;
-  showConfirmModal({message:'¿Eliminar este ejercicio de la biblioteca?', danger:true, confirmLabel:'Eliminar', onConfirm: () => {
+  const n = libExerciseRoutineCount(id);
+  const message = '¿Eliminar este ejercicio de la biblioteca?' + (n ? ` Está en ${n} rutina${n>1?'s':''}: ahí sigue apareciendo, pero pierde sus categorías.` : '');
+  showConfirmModal({message, danger:true, confirmLabel:'Eliminar', onConfirm: () => {
     S.library = S.library.filter(e=>e.id!==id);
     scheduleSave();
+    if(onDone) onDone();
     showToast('Ejercicio eliminado');
     renderMain();
   }});

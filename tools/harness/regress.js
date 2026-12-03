@@ -202,6 +202,15 @@
     si.value='barra curl'; si.dispatchEvent(new Event('input',{bubbles:true})); await wait(300);
     ok(document.getElementById('lib-view-body').innerText.includes('Curl de bíceps'),'biblioteca: palabras en otro orden');
     si.value=''; si.dispatchEvent(new Event('input',{bubbles:true})); }
+  // ── biblioteca: logo nuevo en los ejercicios sin video, volver a la izquierda, avisos claros ──
+  { const noV=S.library.find(e=>!S.videos[e.id]); const row=document.getElementById('libname-'+noV.id).closest('.lib-row');
+    ok(!!row.querySelector('svg.lm use[href="#gm-mark"]')&&!row.querySelector('rect'),'biblioteca: el ejercicio sin video muestra el logo nuevo, no la mancuerna vieja');
+    const bb=document.querySelector('#main .team-detail-header .back-btn'); ok(!!bb&&bb.getBoundingClientRect().left<document.querySelector('#main .team-detail-title').getBoundingClientRect().left,'biblioteca: volver a la izquierda, como en Atletas y Rutinas');
+    ok(!document.querySelector('#lib-view-body .lib-row [data-videokey]')||!canEditLib(noV.id),'biblioteca: sin botón de video aparte en los ejercicios que se pueden editar');
+    const tr=S.library.find(e=>getExerciseMainCategory(e.tags)&&getMissingLibRules(e.tags).length); if(tr) ok(/falta subcategoría/.test(document.getElementById('libname-'+tr.id).innerText),'biblioteca: con categoría pero sin subcategoría dice "falta subcategoría"');
+    const used=S.library.find(e=>libExerciseRoutineCount(e.id)>0); deleteLibraryExercise(used.id); await wait(250);
+    const cm=[...document.querySelectorAll('.open')].map(e=>e.innerText).join(' '); ok(/Está en \d+ rutina/.test(cm),'biblioteca: al borrar un ejercicio que está en rutinas lo avisa');
+    [...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.trim()==='Cancelar').forEach(b=>b.click()); await wait(200); ok(!!S.library.find(e=>e.id===used.id),'biblioteca: cancelar no lo borra'); }
   // ── categorías de la biblioteca: lista fija, mismo orden en Biblioteca y en el selector, sin familias ni cruces ──
   { const want=LIB_MAIN_CATEGORIES.join("|"); const names=sel=>[...document.querySelectorAll(sel)].map(b=>(b.childNodes[0].textContent||"").trim());
     if(!S._libViewFilterOpen) toggleLibViewFilterDropdown(); await wait(250);
@@ -398,7 +407,16 @@
       closeVideoModal(); closeLib(); if(keepV) S.videos.lbi=keepV; else delete S.videos.lbi; await wait(150); }
     const nb=blk.categories[0].exercises.find(e=>e.libId==='lbi'); ok(!document.getElementById('rexrow-'+nb.id).querySelector('.dup-tag')&&/agregado/.test(document.getElementById('toast').textContent),'un ejercicio no repetido no se marca');
     ok(routineExOtherPlaces(S.editingRoutine,{id:'q',name:'PRESS  BANCA'}).length>=2,'reconoce el mismo ejercicio escrito con mayúsculas o espacios distintos');
-    setRoutineCompare(true); await wait(500); ok(!!document.querySelector('#cmpex-'+added.id+' .dup-tag'),'vista horizontal: también lo marca'); setRoutineCompare(false);
+    setRoutineCompare(true); await wait(500); ok(!!document.querySelector('#cmpex-'+added.id+' .dup-tag'),'vista horizontal: también lo marca');
+    ok(!/·/.test(document.querySelector('#cmpex-'+added.id+' .dup-tag').textContent),'vista horizontal: la marca de repetido muestra solo los días (el detalle queda al pasar el mouse)');
+    // ── con 5 días los nombres no se aplastan ni quedan debajo de los íconos (antes cada columna medía 174 px y el nombre 0) ──
+    { const R=S.editingRoutine, cp=(arr,tag)=>JSON.parse(JSON.stringify(arr).replace(/"id":"([^"]+)"/g,(m,id)=>'"id":"'+id+tag+'"'));
+      R.sessions['Día 4']=cp(R.sessions[days[0]],'d4'); R.sessions['Día 5']=cp(R.sessions[days[1]],'d5'); renderMain(); await wait(500);
+      const tapados=[]; document.querySelectorAll('.cmp-bt,.cmp-exh').forEach(h=>{ const n=h.querySelector('.cmp-btt, b'), t=h.querySelector('.cmp-tools'); if(!n||!t) return; const a=n.getBoundingClientRect(), b=t.getBoundingClientRect(); if(!(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1)||a.width<100) tapados.push(n.textContent.trim().slice(0,25)); });
+      ok(document.querySelectorAll('.cmp-col').length===5&&!tapados.length,'vista horizontal con 5 días: todos los nombres se leen ('+tapados.slice(0,3).join(' | ')+')');
+      ok(document.documentElement.scrollWidth<=innerWidth+1,'vista horizontal con 5 días: se desliza la grilla, no la página');
+      delete R.sessions['Día 4']; delete R.sessions['Día 5']; }
+    setRoutineCompare(false);
     txtBad('editor con repetidos'); }
   // ── estadísticas del equipo: números del plantel, ranking en barras, molestias en lista, radar con tabla, cuadrante y tabla por puesto ──
   { const dbx=JSON.parse(localStorage.getItem('__db')); const dAgo=n=>{const t=new Date(Date.now()-n*864e5);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}; const mk=(b,st)=>[dAgo(150),dAgo(104),dAgo(45)].map((d,i)=>({date:d,height:+(b+st*i).toFixed(1)}));
