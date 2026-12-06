@@ -212,9 +212,10 @@
     const cm=[...document.querySelectorAll('.open')].map(e=>e.innerText).join(' '); ok(/Está en \d+ rutina/.test(cm),'biblioteca: al borrar un ejercicio que está en rutinas lo avisa');
     [...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.trim()==='Cancelar').forEach(b=>b.click()); await wait(200); ok(!!S.library.find(e=>e.id===used.id),'biblioteca: cancelar no lo borra'); }
   // ── categorías de la biblioteca: lista fija, mismo orden en Biblioteca y en el selector, sin familias ni cruces ──
-  { const want=LIB_MAIN_CATEGORIES.join("|"); const names=sel=>[...document.querySelectorAll(sel)].map(b=>(b.childNodes[0].textContent||"").trim());
+  { const want=LIB_MAIN_CATEGORIES.filter(c=>S.library.some(e=>getExerciseMainCategory(e.tags)===c)).join("|"); const names=sel=>[...document.querySelectorAll(sel)].map(b=>(b.childNodes[0].textContent||"").trim());
     if(!S._libViewFilterOpen) toggleLibViewFilterDropdown(); await wait(250);
-    const inView=names("#lib-view-body .lib-filter").filter(t=>LIB_MAIN_CATEGORIES.includes(t)); ok(inView.join("|")===want,"biblioteca: solo las categorías principales, en orden");
+    const inView=names("#lib-view-body .lib-filter").filter(t=>LIB_MAIN_CATEGORIES.includes(t)); ok(inView.join("|")===want,"biblioteca: solo las categorías principales que tienen ejercicios, en orden");
+    ok(!names("#lib-view-body .lib-filter").some(t=>LIB_MAIN_CATEGORIES.includes(t)&&!S.library.some(e=>getExerciseMainCategory(e.tags)===t)),"biblioteca: las categorías vacías no aparecen en el filtro");
     ok(!/Fuerza|Potencia|Auxiliares|Movilidad y estabilidad/.test(names("#lib-view-body .lib-filter").filter(t=>!LIB_MAIN_CATEGORIES.includes(t)).join("|")),"biblioteca: sin la fila de familias");
     ok(typeof window.deleteLibraryTag==="undefined"&&!document.querySelector("#lib-view-body .lib-filter [onclick*=delete]"),"biblioteca: las categorías no se pueden borrar");
     { const tmp=document.createElement("div"); tmp.innerHTML=renderCategoryFilterChips(new Set(),"setFilter").mainRow; const inPick=[...tmp.querySelectorAll(".lib-filter")].map(b=>(b.childNodes[0].textContent||"").trim()); ok(inPick.join("|")===want,"selector de ejercicios: mismas categorías y mismo orden"); } }

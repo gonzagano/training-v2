@@ -4729,7 +4729,8 @@ function renderCategoryFilterChips(selected, onClickFn) {
   });
   const mainCount = {};
   lib.forEach(e=>{ const m=getExerciseMainCategory(e.tags); if(m) mainCount[m]=(mainCount[m]||0)+1; });
-  const mains = LIB_MAIN_CATEGORIES.map(t=>`<button class="lib-filter ${selected.has(t)?'active':''}" onclick="${onClickFn}('${t.replace(/'/g,"\\'")}')">${t} <small>${mainCount[t]||0}</small></button>`).join('');
+  // las categorías sin ningún ejercicio no filtran nada: se ocultan (salvo que ya estén elegidas); el orden fijo se mantiene
+  const mains = LIB_MAIN_CATEGORIES.filter(t=>mainCount[t]||selected.has(t)).map(t=>`<button class="lib-filter ${selected.has(t)?'active':''}" onclick="${onClickFn}('${t.replace(/'/g,"\\'")}')">${t} <small>${mainCount[t]||0}</small></button>`).join('');
   const subCount = o => lib.filter(e=>(e.tags||[]).includes(o) && (!selectedMains.length || selectedMains.includes(getExerciseMainCategory(e.tags)))).length;
   const subRow = subOptionsToShow.map(t=>`<button class="lib-filter ${selected.has(t)?'active':''}" style="opacity:.9" onclick="${onClickFn}('${t.replace(/'/g,"\\'")}')">${t} <small>${subCount(t)}</small></button>`).join('');
   const mainRow = mains;
