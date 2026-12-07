@@ -7864,7 +7864,7 @@ function teamDailySeries(members, days) {
     labels.push((+ds.slice(8))+'/'+(+ds.slice(5,7)));
     const w = members.map(a=>{ const s=getWellnessScore(a._personal?.wellness?.[ds]); return s.allFilled?s.pct:null; }).filter(v=>v!=null);
     well.push(w.length ? Math.round(w.reduce((s,v)=>s+v,0)/w.length) : null);
-    const ac = members.map(a=>{ const m=calcLoadMetrics(((a._personal?.history?._sessionLogs)||[]).filter(l=>l.date<=ds)); return m?.acwr!=null?m.acwr:null; }).filter(v=>v!=null);
+    const ac = members.map(a=>{ const m=calcLoadMetrics((a._personal?.history?._sessionLogs)||[], ds); return m?.acwr!=null?m.acwr:null; }).filter(v=>v!=null);
     acwr.push(ac.length ? +(ac.reduce((s,v)=>s+v,0)/ac.length).toFixed(2) : null);
   }
   return {labels, well, acwr};
@@ -8225,10 +8225,7 @@ function renderTeamRoutineAssignWizard() {
   const st = S._teamRoutineAssign;
   const routine = S.routines.find(r=>r.id===st.routineId);
   let html = `<div style="padding:12px 16px;border-top:1px solid var(--border)">
-    <select class="abtn" style="width:100%;margin-bottom:10px" onchange="setTeamRoutineAssignRoutine(this.value)">
-      <option value="">Elegí una rutina...</option>
-      ${routineSelectOptions(st.routineId)}
-    </select>`;
+    <div style="display:flex;margin-bottom:10px">${routineFieldHtml(routine ? routine.name : '', 'openTeamRoutinePicker()', 'team-routine-btn')}</div>`;
   if(routine) {
     const sessionNames = getOrderedSessionNames(routine);
     html += ``;
@@ -12388,10 +12385,7 @@ window.openCoachNoteModal=openCoachNoteModal; window.closeCoachNoteModal=closeCo
 
 function renderAtletaRutina(a) {
   const routine = S.routines.find(r => r.id === a.assignedRoutine);
-  const routineOpts = `<select id="assign-routine-sel" style="flex:1;background:var(--bg3);border:1px solid var(--border);border-radius:var(--rxs);padding:6px 10px;color:var(--text);font-size:13px;outline:none">
-    <option value="">— Sin rutina —</option>
-    ${routineSelectOptions(a.assignedRoutine, a.uid)}
-  </select>`;
+  const routineOpts = routineFieldHtml(routine ? routine.name : 'Sin rutina', `openAssignRoutinePicker('${a.uid}')`, 'assign-routine-btn');
 
   const firstName = (a.name||a.email||'este atleta').split(' ')[0];
   const wdays = routine && Array.isArray(a.trainingWeekdays) ? a.trainingWeekdays : [];
@@ -12400,7 +12394,7 @@ function renderAtletaRutina(a) {
     <div class="admin-section-title">Rutina asignada</div>
     <div class="admin-item" style="gap:8px;flex-wrap:wrap">
       ${routineOpts}
-      <button class="abtn abtn-p" onclick="assignRoutineToAthlete('${a.uid}')">Asignar</button>
+      <button class="abtn abtn-p" onclick="openAssignRoutinePicker('${a.uid}')">${routine?'Cambiar':'Asignar'}</button>
     </div>
     ${dayCircles}
     <div class="rt-actions">
@@ -14614,20 +14608,10 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
   if(a) Object.assign(a, update);
 }
 
+// Tocar los días de la rutina asignada: volver a elegir los días de gimnasio (la rutina se elige con openAssignRoutinePicker).
 async function assignRoutineToAthlete(uid) {
-  const sel = document.getElementById('assign-routine-sel');
-  if(!sel) return;
-  const routineId = sel.value || null;
-  if (!routineId) {
-    // "— Sin rutina —": se quita directo, no hace falta elegir días.
-    try {
-      await writeRoutineAssignment(uid, null, []);
-      showToast('Rutina removida');
-      renderMain();
-    } catch(e) { showToast('Error al asignar'); }
-    return;
-  }
-  openWeekdayAssignModal(uid, routineId);
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid) || S.viewingAthlete?.userData;
+  if(a?.assignedRoutine) openWeekdayAssignModal(uid, a.assignedRoutine); else openAssignRoutinePicker(uid);
 }
 window.assignRoutineToAthlete=assignRoutineToAthlete;
 
@@ -14950,8 +14934,11 @@ function buildRoutineChains() {
     }
   });
   const roots = tpl.filter(r=>!r.continuesFromRoutineId || !byId.has(r.continuesFromRoutineId));
+  // Orden alfabético (con números en su orden: "Fase 2" antes que "Fase 10"), no de creación.
+  roots.sort(routineNameCmp); childrenOf.forEach(list=>list.sort(routineNameCmp));
   return { childrenOf, roots };
 }
+function routineNameCmp(a, b) { return String(a.name||'').localeCompare(String(b.name||''), 'es', {numeric:true, sensitivity:'base'}); }
 
 // Opciones de rutinas para los desplegables de ASIGNAR, en orden de
 // continuación (no alfabético ni de creación): cada rutina seguida de las que
@@ -14979,6 +14966,127 @@ function routineSelectOptions(selectedId, ownerUid) {
   return out.join('');
 }
 window.routineSelectOptions = routineSelectOptions;
+
+// ── ELEGIR RUTINA (ventana en vez de desplegable) ─────────────────
+// Buscador + filtro por deporte; agrupadas por deporte como en Gestión de rutinas, en orden
+// alfabético, cada continuación debajo de la suya con su rango de semanas.
+// opts: {title, selectedId, ownerUid, exclude:Set de ids (con todo lo que continúa de ellos),
+//        none:{label, sub} (fila "sin rutina"/"independiente"), onPick(id|null)}
+const RP_IC_ROUTINE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></svg>';
+const RP_IC_CONT = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v9a3 3 0 0 0 3 3h10M15 12l4 4-4 4"/></svg>';
+const RP_IC_NONE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M7 17 17 7"/></svg>';
+const RP_IC_CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+// Botón con aspecto de campo que abre la ventana (reemplaza a los <select> de rutina).
+function routineFieldHtml(label, onclick, id) {
+  const esc = t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  return `<button type="button" class="rpk-field${label?'':' empty'}"${id?` id="${id}"`:''} onclick="${onclick}"><span>${esc(label||'Elegir rutina')}</span>${RP_IC_CHEV}</button>`;
+}
+function openRoutinePicker(opts) {
+  S._rp = {...opts, q:'', sport:'__all__'};
+  let el = document.getElementById('rpk-overlay');
+  if(!el) {
+    el = document.createElement('div'); el.id = 'rpk-overlay'; el.className = 'rpk-overlay';
+    el.onclick = e=>{ if(e.target===el) closeRoutinePicker(); };
+    el.innerHTML = `<div class="rpk-sheet" role="dialog" aria-modal="true" aria-labelledby="rpk-title">
+      <div class="rpk-head"><div class="rpk-title" id="rpk-title"></div><button type="button" class="rpk-x" onclick="closeRoutinePicker()" aria-label="Cerrar">×</button></div>
+      <label class="rpk-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="rpk-q" placeholder="Buscar rutina" autocomplete="off" oninput="rpkSetQuery(this.value)"></label>
+      <div class="rpk-chips" id="rpk-chips"></div>
+      <div class="rpk-list" id="rpk-list"></div>
+    </div>`;
+    document.body.appendChild(el);
+    document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.getElementById('rpk-overlay')?.classList.contains('open')) closeRoutinePicker(); });
+  }
+  document.getElementById('rpk-title').textContent = opts.title || 'Elegir rutina';
+  document.getElementById('rpk-q').value = '';
+  rpkRender();
+  requestAnimationFrame(()=>el.classList.add('open'));
+  const list = document.getElementById('rpk-list'); if(list) list.scrollTop = 0;
+}
+function closeRoutinePicker() { document.getElementById('rpk-overlay')?.classList.remove('open'); S._rp = null; }
+function rpkSetQuery(v) { if(!S._rp) return; S._rp.q = v; rpkRender(); }
+function rpkSetSport(k) { if(!S._rp) return; S._rp.sport = k; rpkRender(); }
+function rpkPick(id) { const st = S._rp; if(!st) return; closeRoutinePicker(); st.onPick && st.onPick(id || null); }
+function rpkRender() {
+  const st = S._rp; if(!st) return;
+  const esc = t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const q = normTxt(st.q||'');
+  const ex = st.exclude || new Set();
+  const {childrenOf, roots} = buildRoutineChains();
+  const nAth = id=>(S.adminAthletes||[]).filter(a=>a.assignedRoutine===id).length;
+  const row = (r, depth, sub, parent) => {
+    const days = Object.keys(r.sessions||{}).length;
+    const k = nAth(r.id);
+    const meta = [sub, days ? `${days} día${days!==1?'s':''}` : 'Sin días', k ? `${k} atleta${k!==1?'s':''}` : ''].filter(Boolean).join(' · ');
+    const on = st.selectedId===r.id;
+    const d = q ? 0 : depth;
+    return `<button type="button" class="rpk-row${on?' on':''}${depth?' cont':''}" style="--d:${d}" data-rid="${r.id}" onclick="rpkPick('${r.id}')">
+      <span class="rpk-ic">${depth?RP_IC_CONT:RP_IC_ROUTINE}</span>
+      <span class="rpk-main"><b>${esc(r.name||'Sin nombre')}</b><small>${q&&parent?`Continuación de ${esc(parent.name)} · `:''}${meta}</small></span>
+      ${on?'<em class="rpk-cur">Actual</em>':''}
+    </button>`;
+  };
+  // grupos por deporte (la cadena entera va con el deporte de su primera rutina)
+  const groups = new Map();
+  roots.forEach(root=>{ if(ex.has(root.id)) return; const s = routineSportOf(root); if(!groups.has(s)) groups.set(s, []); groups.get(s).push(root); });
+  const keys = [...groups.keys()].sort((x,y)=>{ const rank = s=>!s ? 1e6 : (SPORTS.includes(s) ? SPORTS.indexOf(s) : 1e3); return rank(x)-rank(y) || x.localeCompare(y); });
+  const own = st.ownerUid ? (S.routines||[]).filter(r=>r.ownerUid===st.ownerUid && !ex.has(r.id)).sort(routineNameCmp) : [];
+  const sections = []; const counts = {};
+  keys.forEach(s=>{
+    const rows = []; const seen = new Set(); let total = 0;
+    const walk = (r, depth, startWeek, parent) => {
+      if(seen.has(r.id) || ex.has(r.id)) return; seen.add(r.id); total++;
+      const w = getRoutineDurationWeeks(r), end = startWeek + w - 1;
+      const kids = (childrenOf.get(r.id)||[]).filter(c=>!ex.has(c.id));
+      const sub = (depth || kids.length) ? `Sem ${startWeek}${end>startWeek?'–'+end:''}` : `${w} semana${w!==1?'s':''}`;
+      if(!q || normTxt(r.name||'').includes(q)) rows.push(row(r, depth, sub, parent));
+      kids.forEach(c=>walk(c, depth+1, end+1, r));
+    };
+    groups.get(s).forEach(root=>walk(root, 0, 1, null));
+    counts[s||'__none__'] = total;
+    if((st.sport==='__all__' || st.sport===(s||'__none__')) && rows.length) sections.push(`<div class="rpk-sec">${s?sportIconHtml(s):''}<span>${esc(s||'Sin deporte')}</span></div>${rows.join('')}`);
+  });
+  if(own.length && st.sport==='__all__') {
+    const rows = own.filter(r=>!q || normTxt(r.name||'').includes(q)).map(r=>{ const w = getRoutineDurationWeeks(r); return row(r, 0, `${w} semana${w!==1?'s':''}`, null); });
+    const who = (S.adminAthletes||[]).find(a=>a.uid===st.ownerUid);
+    if(rows.length) sections.unshift(`<div class="rpk-sec"><span>Propias de ${esc(who?.name||'este atleta')}</span></div>${rows.join('')}`);
+  }
+  const total = Object.values(counts).reduce((a,b)=>a+b, 0);
+  document.getElementById('rpk-chips').innerHTML = keys.length>1 ? [`<button type="button" class="rpk-chip${st.sport==='__all__'?' on':''}" onclick="rpkSetSport('__all__')">Todas <b>${total}</b></button>`,
+    ...keys.map(s=>{ const k = s||'__none__'; return `<button type="button" class="rpk-chip${st.sport===k?' on':''}" onclick="rpkSetSport('${k.replace(/'/g,"\\'")}')">${s?sportIconHtml(s):''}${esc(s||'Sin deporte')} <b>${counts[k]}</b></button>`; })].join('') : '';
+  document.getElementById('rpk-chips').style.display = keys.length>1 ? '' : 'none';
+  const none = st.none && !q ? `<button type="button" class="rpk-row rpk-none${!st.selectedId?' on':''}" onclick="rpkPick('')"><span class="rpk-ic">${RP_IC_NONE}</span><span class="rpk-main"><b>${esc(st.none.label)}</b>${st.none.sub?`<small>${esc(st.none.sub)}</small>`:''}</span>${!st.selectedId?'<em class="rpk-cur">Actual</em>':''}</button>` : '';
+  document.getElementById('rpk-list').innerHTML = none + (sections.join('') || `<div class="rpk-empty">${q?'Ninguna rutina coincide con la búsqueda.':'No hay rutinas para elegir.'}</div>`);
+}
+// Todo lo que continúa (directa o indirectamente) de una rutina, ella incluida.
+function routineWithDescendants(id) {
+  const {childrenOf} = buildRoutineChains(); const out = new Set();
+  const walk = x=>{ if(out.has(x)) return; out.add(x); (childrenOf.get(x)||[]).forEach(c=>walk(c.id)); };
+  walk(id); return out;
+}
+// Ficha del atleta: elegir rutina → días de gimnasio; "Sin rutina" pide confirmación.
+function openAssignRoutinePicker(uid) {
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid) || S.viewingAthlete?.userData; if(!a) return;
+  openRoutinePicker({title:`Rutina para ${a.name||a.email||'el atleta'}`, selectedId:a.assignedRoutine||null, ownerUid:uid,
+    none: a.assignedRoutine ? {label:'Sin rutina', sub:'Quitar la rutina asignada'} : null,
+    onPick: id=>{
+      if(id) { openWeekdayAssignModal(uid, id); return; }
+      showConfirmModal({message:`¿Quitarle la rutina a ${a.name||'este atleta'}? Lo que ya cargó queda guardado.`, confirmLabel:'Quitar rutina', danger:true, onConfirm: async ()=>{
+        try { await writeRoutineAssignment(uid, null, []); showToast('Rutina removida'); renderMain(); } catch(e) { showToast('Error al quitar la rutina'); }
+      }});
+    }});
+}
+function openTeamRoutinePicker() {
+  const st = S._teamRoutineAssign; if(!st) return;
+  const team = (S.teams||[]).find(t=>t.id===st.teamId);
+  openRoutinePicker({title:`Rutina para ${team?teamLabel(team):'el equipo'}`, selectedId:st.routineId||null, onPick:id=>id && setTeamRoutineAssignRoutine(id)});
+}
+function openContinuesFromPicker() {
+  const r = S.editingRoutine; if(!r) return;
+  openRoutinePicker({title:'¿Continuación de qué rutina?', selectedId:r.continuesFromRoutineId||null, exclude: r.id ? routineWithDescendants(r.id) : new Set(),
+    none:{label:'Independiente', sub:'No continúa ninguna rutina'}, onPick:id=>setRoutineContinuesFrom(id)});
+}
+window.openRoutinePicker=openRoutinePicker; window.closeRoutinePicker=closeRoutinePicker; window.rpkSetQuery=rpkSetQuery; window.rpkSetSport=rpkSetSport; window.rpkPick=rpkPick;
+window.openAssignRoutinePicker=openAssignRoutinePicker; window.openTeamRoutinePicker=openTeamRoutinePicker; window.openContinuesFromPicker=openContinuesFromPicker; window.routineWithDescendants=routineWithDescendants;
 
 function renderRoutineCard(r, weekLabel, depth) {
   return `<div class="card" style="padding:14px;${depth>0?'margin-left:22px;border-left:2px solid var(--accent-dim)':''}">
@@ -15512,10 +15620,7 @@ function renderRoutineEditor() {
   </div>
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;padding:10px 14px;background:var(--bg3);border-radius:var(--rsm);flex-wrap:wrap">
     <span style="font-size:13px;font-weight:600;color:var(--text2)">¿Es continuación de otra rutina?</span>
-    <select style="flex:1;min-width:160px;background:var(--bg2);border:1px solid var(--border2);border-radius:var(--rxs);padding:5px 8px;color:var(--text);font-size:13px" onchange="setRoutineContinuesFrom(this.value)">
-      <option value="">— No, es independiente —</option>
-      ${getTemplateRoutines().filter(x=>x.id!==r.id).map(x=>`<option value="${x.id}" ${r.continuesFromRoutineId===x.id?'selected':''}>${x.name}</option>`).join('')}
-    </select>
+    <div style="flex:1;min-width:160px;display:flex">${routineFieldHtml(S.routines.find(x=>x.id===r.continuesFromRoutineId)?.name || 'No, es independiente', 'openContinuesFromPicker()', 'continues-from-btn')}</div>
   </div>
   <div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap;align-items:center">
     ${sessionTabs}
@@ -17921,11 +18026,16 @@ window.getExposureHours = getExposureHours;
 function daysAgoLocal(ds) { return Math.round((new Date(todayLocal()+'T12:00:00') - new Date(String(ds).slice(0,10)+'T12:00:00'))/86400000); }
 window.daysAgoLocal = daysAgoLocal;
 
-function calcLoadMetrics(sessionLogs) {
+function calcLoadMetrics(sessionLogs, asOf) {
   // sessionLogs = array of {date, week, session, rpe, mins, ua}
+  // asOf (YYYY-MM-DD, opcional): calcular "como si hoy fuera ese día" (gráficos de tendencia).
+  // Antes los gráficos solo cortaban los logs por fecha pero medían los 7/28 días desde HOY:
+  // en los días viejos la semana aguda quedaba vacía y el ACWR salía 0.
+  if(asOf) sessionLogs = (sessionLogs||[]).filter(l=>l.date<=asOf);
   if(!sessionLogs || !sessionLogs.length) return null;
-  
-  const now = new Date();
+  const daysAgoLocal = asOf ? (ds=>Math.round((new Date(asOf+'T12:00:00') - new Date(String(ds).slice(0,10)+'T12:00:00'))/86400000)) : window.daysAgoLocal;
+
+  const now = asOf ? new Date(asOf+'T12:00:00') : new Date();
   const weekAgo = new Date(now); weekAgo.setDate(weekAgo.getDate()-7);
   const fourWeeksAgo = new Date(now); fourWeeksAgo.setDate(fourWeeksAgo.getDate()-28);
   
@@ -17941,7 +18051,12 @@ function calcLoadMetrics(sessionLogs) {
     const wIdx = Math.floor(daysAgoLocal(l.date)/7);
     if(wIdx>=0 && wIdx<4) weeklyUA[wIdx]+=l.ua;
   });
-  const chronicUA = weeklyUA.reduce((a,v)=>a+v,0)/4;
+  // Si el historial todavía no cubre las 4 semanas (días 21 a 27), se promedia sobre las
+  // semanas que hay: dividir siempre por 4 bajaba la crónica e inflaba el ACWR (~1,27 el día 21
+  // con carga pareja). Con algún registro de hace 28 días o más, son 4 semanas completas.
+  const oldestAgo = Math.max(...sessionLogs.map(l=>daysAgoLocal(l.date)));
+  const chronicWeeks = Math.min(4, Math.max(1, (oldestAgo+1)/7));
+  const chronicUA = weeklyUA.reduce((a,v)=>a+v,0)/chronicWeeks;
 
   // El ACWR (acuteUA/chronicUA) es un artefacto estadístico cuando hay poco historial:
   // con una sola sesión, chronicUA ya sale dividido por 4 semanas aunque 3 de ellas
@@ -18006,7 +18121,7 @@ function calcLoadMetrics(sessionLogs) {
   const monotony = stddev>0 ? mean/stddev : mean>0 ? 2.5 : 0;
   const strain = acuteUA * monotony;
   
-  return { acuteUA, chronicUA:Math.round(chronicUA), acwr, monotony, strain, sessions:acuteLogs.length, daysOfHistory, hasEnoughHistory };
+  return { acuteUA, chronicUA:Math.round(chronicUA), chronicWeeks, acwr, monotony, strain, sessions:acuteLogs.length, daysOfHistory, hasEnoughHistory };
 }
 window.calcLoadMetrics=calcLoadMetrics;
 
@@ -18043,7 +18158,7 @@ function acwrBreakdown(logs) {
   const acuteLogs = (logs||[]).filter(l=>daysAgoLocal(l.date)<=6);
   const weeks = [0,0,0,0];
   (logs||[]).forEach(l=>{ const w=Math.floor(ago(l)/7); if(w>=0 && w<4) weeks[w]+=(+l.ua||0); });
-  const chronicAvg = weeks.reduce((s,v)=>s+v,0)/4;
+  const chronicAvg = weeks.reduce((s,v)=>s+v,0)/m.chronicWeeks;
   const prevAvg = (weeks[1]+weeks[2]+weeks[3])/3;
   // promedio de largo plazo (12 semanas) para distinguir "semana pesada" de "base baja"
   const long = [];
@@ -18092,7 +18207,7 @@ function acwrExplainHtml(logs, sport, name) {
   const actsHtml = b.byAct.filter(x=>x.acute>0 || x.avg>0).map(x=>{ const up = x.acute > x.avg*1.15, down = x.acute < x.avg*0.85; return `<div class="ax-a"><span>${esc(acwrActLabel(x.key, x.label, sport))}</span><b>${R(x.acute)}</b><small>habitual ${R(x.avg)}</small><em class="${up?'up':down?'down':''}">${up?'▲':down?'▼':'='}</em></div>`; }).join('');
   const topHtml = b.top.map(l=>{ const d=new Date(l.date+'T00:00:00').toLocaleDateString('es-AR',{weekday:'short',day:'numeric'}); return `<div class="ax-s"><span>${esc(d)} · ${esc(acwrActLabel(l.activity, l.session, sport))}</span><small>${l.mins||'?'} min · RPE ${l.rpe||'?'}</small><b>${R(+l.ua||0)} UA</b></div>`; }).join('');
   return `<div class="ax-head"><div class="ax-val" style="color:${st.color}">${b.m.acwr!=null?b.m.acwr.toFixed(2):'—'}</div><div class="ax-lbl" style="color:${st.color}">${esc(st.label.replace(/\s*[✓⚠]\s*$/,''))}</div></div>
-    <div class="ax-calc">${R(b.acute)} UA de los últimos 7 días ÷ ${R(b.chronicAvg)} UA de promedio semanal (últimas 4)</div>
+    <div class="ax-calc">${R(b.acute)} UA de los últimos 7 días ÷ ${R(b.chronicAvg)} UA de promedio semanal (${b.m.chronicWeeks<4?'desde el primer registro':'últimas 4'})</div>
     ${why?`<p class="ax-why">${why}</p>`:''}
     <div class="ax-t ax-t-tg">Carga por semana${loadWeekToggleHtml()}</div><div class="ax-weeks">${weeksHtml}</div>
     ${actsHtml?`<div class="ax-t">Esta semana, por actividad</div><div class="ax-acts">${actsHtml}</div>`:''}
@@ -18157,8 +18272,7 @@ function drawAthleteTrendChart() {
     const d=new Date(today); d.setDate(d.getDate()-i);
     const dateStr=toLocalDateStr(d);
     labels.push(dateStr.slice(5));
-    const logsUpToDate=logs.filter(l=>l.date<=dateStr);
-    const m=calcLoadMetrics(logsUpToDate);
+    const m=calcLoadMetrics(logs, dateStr);
     acwrData.push(m?.acwr!=null ? +m.acwr.toFixed(2) : null);
     const {pct,allFilled}=getWellnessScore(wellness[dateStr]);
     wellnessData.push(allFilled?pct:null);

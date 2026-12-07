@@ -709,6 +709,37 @@
     ok([...document.querySelectorAll('#main button')].some(x=>/✓ En Gestión de rutinas/.test(x.textContent)),'ficha: el botón muestra que ya está en Gestión');
     goBackFromAthleteDetail(); await wait(400); switchView('admin'); await wait(300); adminGoRoutines(); await wait(700);
     ok(grp('Básquet')&&/Fuerza Básquet base/.test(grp('Básquet').textContent),'aparece en Gestión, en el grupo Básquet'); }
+  // ── elegir rutina: ventana con buscador, filtro por deporte, orden alfabético y continuaciones ──
+  { const base=JSON.parse(JSON.stringify(S.routines.find(r=>r.id==='r1'))); const mk=(id,name,extra)=>({...JSON.parse(JSON.stringify(base)), id, name, sport:'Handball', ...(extra||{})});
+    const XIDS=['rf10','rf2','rf2b']; S.routines.push(mk('rf10','Fase 10'), mk('rf2','Fase 2'), mk('rf2b','Aaa sigue a Fase 2',{continuesFromRoutineId:'rf2'}));
+    switchView('atletas'); await wait(500); openAtleta('u5'); await wait(1500); setAtletaSubview('rutina'); await wait(500);
+    const fb=document.getElementById('assign-routine-btn'); ok(!!fb&&!document.getElementById('assign-routine-sel'),'ficha: la rutina se elige con un botón, no con un desplegable');
+    fb&&fb.click(); await wait(400);
+    const ov=document.getElementById('rpk-overlay'); ok(!!ov&&ov.classList.contains('open'),'elegir rutina: se abre la ventana');
+    const ids=()=>[...document.querySelectorAll('#rpk-list [data-rid]')].map(x=>x.dataset.rid);
+    const L=ids(); ok(L.indexOf('rf2')>=0&&L.indexOf('rf2')<L.indexOf('rf10'),'elegir rutina: orden alfabético con números, "Fase 2" antes que "Fase 10" ('+L.join(',')+')');
+    ok(L.indexOf('rf2b')===L.indexOf('rf2')+1&&document.querySelector('#rpk-list [data-rid="rf2b"]')?.classList.contains('cont'),'elegir rutina: la continuación va justo debajo de la suya, con sangría');
+    ok(L[0]==='rown5'&&document.querySelector('#rpk-list [data-rid="rown5"]')?.classList.contains('on'),'elegir rutina: arriba las propias del atleta, y marca la actual');
+    const q=document.getElementById('rpk-q'); q.value='fase 1'; q.dispatchEvent(new Event('input',{bubbles:true})); await wait(200);
+    ok(ids().join()==='rf10','elegir rutina: el buscador filtra ('+ids().join()+')');
+    q.value=''; q.dispatchEvent(new Event('input',{bubbles:true})); await wait(200);
+    const chip=[...document.querySelectorAll('#rpk-chips .rpk-chip')].find(c=>/Básquet/.test(c.textContent)); chip&&chip.click(); await wait(200);
+    ok(!!chip&&ids().length>0&&ids().every(id=>routineSportOf(S.routines.find(r=>r.id===id))==='Básquet'),'elegir rutina: el filtro por deporte deja solo ese deporte');
+    rpkSetSport('__all__'); await wait(100); txtBad('ventana elegir rutina');
+    ok(document.querySelector('#rpk-overlay .rpk-sheet').scrollWidth<=document.querySelector('#rpk-overlay .rpk-sheet').clientWidth+1,'elegir rutina: la ventana no se corta de costado');
+    document.querySelector('#rpk-list [data-rid="rf10"]').click(); await wait(400);
+    ok(!ov.classList.contains('open')&&document.getElementById('weekday-assign-overlay').classList.contains('open'),'elegir rutina: al tocar una se cierra y pide los días de gimnasio');
+    closeWeekdayAssignModal(); await wait(200);
+    ok(document.documentElement.scrollWidth<=innerWidth+1,'ficha con el botón de rutina: sin scroll horizontal');
+    // continuación: no ofrece la misma rutina ni las que siguen de ella
+    goBackFromAthleteDetail(); await wait(300); switchView('admin'); await wait(300); adminGoRoutines(); await wait(500); editRoutine('rf2'); await wait(500);
+    document.getElementById('continues-from-btn')?.click(); await wait(300);
+    const C=ids(); ok(!C.includes('rf2')&&!C.includes('rf2b')&&C.includes('rf10')&&!!document.querySelector('#rpk-list .rpk-none'),'continuación: no ofrece la misma ni sus continuaciones, y tiene "Independiente" ('+C.join(',')+')');
+    document.querySelector('#rpk-list [data-rid="rf10"]')?.click(); await wait(300);
+    ok(S.editingRoutine?.continuesFromRoutineId==='rf10'&&/Fase 10/.test(document.getElementById('continues-from-btn')?.textContent||''),'continuación: elegir una la deja marcada');
+    document.getElementById('continues-from-btn')?.click(); await wait(300); document.querySelector('#rpk-list .rpk-none')?.click(); await wait(300);
+    ok(S.editingRoutine?.continuesFromRoutineId===null,'continuación: "Independiente" la desvincula');
+    S.editingRoutine=null; S.routines=S.routines.filter(r=>!XIDS.includes(r.id)); switchView('admin'); await wait(300); adminGoRoutines(); await wait(300); }
   // ── notificaciones: si el servidor no está configurado, lo dice en vez de "activar" ──
   { const keepF=window.fetch; window.fetch=async(u,o)=>String(u).includes('/api/send-push')?new Response(JSON.stringify({publicKey:null}),{status:200,headers:{'Content-Type':'application/json'}}):keepF(u,o);
     const keepN=window.Notification; let asked=0; window.Notification=Object.assign(function(){}, {permission:'default', requestPermission:async()=>{asked++; return 'default';}});
@@ -950,6 +981,11 @@
     const m=calcLoadMetrics([{date:dAgo(0),ua:100},{date:dAgo(6),ua:200},{date:dAgo(7),ua:400},{date:dAgo(27),ua:50},{date:dAgo(28),ua:999}]);
     ok(m&&m.acuteUA===300,'carga: la semana son hoy y los 6 días anteriores, a cualquier hora ('+(m&&m.acuteUA)+')');
     ok(daysAgoLocal(dAgo(3))===3&&daysAgoLocal(todayLocal())===0,'carga: días hacia atrás contados en hora local');
+    // gráfico de tendencia: el ACWR de un día pasado se mide desde ESE día (antes salía 0, línea pisada)
+    { const even=Array.from({length:60},(_,i)=>({date:dAgo(i),ua:300})); const past=calcLoadMetrics(even, dAgo(15)), past2=calcLoadMetrics(even.slice(0,30), dAgo(15));
+      ok(past&&Math.abs(past.acwr-1)<0.01&&past.acuteUA===2100,'tendencia: ACWR de hace 15 días con carga pareja = 1 ('+(past&&past.acwr)+')');
+      ok(past2&&past2.acwr===null,'tendencia: sin 21 días de historial a esa fecha, no hay ACWR (no 0)');
+      const d21=calcLoadMetrics(even.slice(0,22)); ok(d21&&Math.abs(d21.acwr-1)<0.01&&Math.abs(d21.chronicWeeks-22/7)<0.01,'ACWR día 21: con carga pareja da 1, promediando solo las semanas que hay ('+(d21&&d21.acwr)+')'); }
     const a=S.adminAthletes.find(x=>x.uid==='u1'), keep=a.name; a.name='<img src=x onerror="window.__xss=1">Meier';
     for(const v of ['trained_today','reminders','wellness_detail']){ try{ S.atletaView=null; S._inAthleteDetail=false; switchView('admin'); S.adminView=v; renderMain(); await wait(400); }catch(e){} }
     S.atletaView=null; S._inAthleteDetail=false; switchView('teams'); await wait(300); openTeam('t1'); await wait(1200); adminOpenAthlete('u1'); await wait(1500); setAtletaSubview('rutina'); await wait(700);
