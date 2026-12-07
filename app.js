@@ -3046,7 +3046,7 @@ function renderBottomBar() {
   }
   const isDesktop = window.innerWidth >= 900;
   const tabs = S.isAdmin ? [
-    {id:'dashboard',label:'Dashboard',   section:null, svg:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'},
+    {id:'dashboard',label:'Inicio',   section:null, svg:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'},
     {id:'teams',    label:'Equipos',     section:null, svg:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'},
     {id:'atletas',  label:'Atletas',     section:null, svg:'<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>'},
     {id:'admin',    label:'Panel Admin', section:null, svg:'<circle cx="12" cy="8" r="4"/><path d="M17 21v-2a4 4 0 0 0-4-4h-2a4 4 0 0 0-4 4v2"/><path d="M22 21v-1a3 3 0 0 0-2-2.83"/>'},
@@ -3593,7 +3593,7 @@ function renderRMCalcSection(standalone) {
     </div>
     ${rmCalcInputsHtml(lift, s)}
     <div style="display:flex;align-items:baseline;gap:6px;background:var(--accent-dim);border-radius:var(--rsm);padding:10px 12px;margin:12px 0">
-      <span style="font-size:22px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:var(--accent-text)">${rm!=null?Math.round(rm*10)/10:'—'}</span>
+      <span style="font-size:22px;font-weight:800;font-family:var(--font-num);color:var(--accent-text)">${rm!=null?Math.round(rm*10)/10:'—'}</span>
       <span style="font-size:13px;color:var(--text2);font-weight:600">kg · 1RM estimado</span>
     </div>
     ${s.mode==='rpe' ? rmCalcRepsTableHtml(rm) : rmCalcTableHtml(rm)}`;
@@ -7006,22 +7006,22 @@ function renderStats() {
   html+=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:20px">
     <div style="background:var(--bg2);border:1.5px solid var(--border2);box-shadow:0 1px 3px rgba(18,21,28,0.06);border-radius:var(--r);padding:16px">
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">Semanas</div>
-      <div style="font-size:30px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:var(--text);line-height:1">${S.currentWeek}</div>
+      <div style="font-size:30px;font-weight:800;font-family:var(--font-num);color:var(--text);line-height:1">${S.currentWeek}</div>
       <div style="font-size:11px;color:var(--text3);margin-top:4px">ciclo actual</div>
     </div>
     <div style="background:var(--bg2);border:1.5px solid var(--border2);box-shadow:0 1px 3px rgba(18,21,28,0.06);border-radius:var(--r);padding:16px">
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">Sesiones</div>
-      <div style="font-size:30px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:var(--text);line-height:1">${totalS}</div>
+      <div style="font-size:30px;font-weight:800;font-family:var(--font-num);color:var(--text);line-height:1">${totalS}</div>
       <div style="font-size:11px;color:var(--text3);margin-top:4px">de la rutina</div>
     </div>
     <div style="background:var(--bg2);border:1.5px solid var(--border2);box-shadow:0 1px 3px rgba(18,21,28,0.06);border-radius:var(--r);padding:16px">
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">Racha semanal</div>
-      <div style="font-size:30px;font-weight:800;font-family:'Barlow Condensed',sans-serif;line-height:1;color:${streak>=5?'var(--green)':streak>=3?'var(--amber)':'var(--text)'}">${streak}<span style="font-size:17px;font-weight:400;color:var(--text3)">/7</span></div>
+      <div style="font-size:30px;font-weight:800;font-family:var(--font-num);line-height:1;color:${streak>=5?'var(--green)':streak>=3?'var(--amber)':'var(--text)'}">${streak}<span style="font-size:17px;font-weight:400;color:var(--text3)">/7</span></div>
       <div style="font-size:11px;color:var(--text3);margin-top:4px">días activos</div>
     </div>
     <div style="background:var(--bg2);border:1.5px solid var(--border2);box-shadow:0 1px 3px rgba(18,21,28,0.06);border-radius:var(--r);padding:16px">
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">Ejerc./sesión</div>
-      <div style="font-size:30px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:var(--text);line-height:1">${totalS>0?Math.round(totalC/totalS):0}</div>
+      <div style="font-size:30px;font-weight:800;font-family:var(--font-num);color:var(--text);line-height:1">${totalS>0?Math.round(totalC/totalS):0}</div>
       <div style="font-size:11px;color:var(--text3);margin-top:4px">promedio</div>
     </div>
   </div>`;
@@ -9376,16 +9376,16 @@ function renderTeamMetricsCard(title,members,showLoad) {
     <div class="admin-section-title">${title} · ${members.length} atleta${members.length!==1?'s':''}</div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--border)">
       <div style="background:var(--bg2);padding:12px;text-align:center">
-        <div style="font-size:17px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:${wState.color}" ${avgW!==null?`data-countup="${avgW}" data-suffix="%"`:''}>${avgW!==null?avgW+'%':'—'}</div>
+        <div style="font-size:17px;font-weight:800;font-family:var(--font-num);color:${wState.color}" ${avgW!==null?`data-countup="${avgW}" data-suffix="%"`:''}>${avgW!==null?avgW+'%':'—'}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px">Wellness sem. ${infoBtn('wellness')}</div>
       </div>
       <div style="background:var(--bg2);padding:12px;text-align:center">
-        <div style="font-size:17px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:${acwrSt.color}" ${avgAcwr!==null?`data-countup="${avgAcwr}" data-decimals="2"`:''}>${avgAcwr!==null?avgAcwr.toFixed(2):'—'}</div>
+        <div style="font-size:17px;font-weight:800;font-family:var(--font-num);color:${acwrSt.color}" ${avgAcwr!==null?`data-countup="${avgAcwr}" data-decimals="2"`:''}>${avgAcwr!==null?avgAcwr.toFixed(2):'—'}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px">ACWR ${infoBtn('acwr')}</div>
         <div style="font-size:11px;color:${acwrSt.color}">${acwrSt.label}</div>
       </div>
       <div style="background:var(--bg2);padding:12px;text-align:center">
-        <div style="font-size:17px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:${monSt.color}" ${avgMono!==null?`data-countup="${avgMono}" data-decimals="1"`:''}>${avgMono!==null?avgMono.toFixed(1):'—'}</div>
+        <div style="font-size:17px;font-weight:800;font-family:var(--font-num);color:${monSt.color}" ${avgMono!==null?`data-countup="${avgMono}" data-decimals="1"`:''}>${avgMono!==null?avgMono.toFixed(1):'—'}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px">Monotonía ${infoBtn('monotony')}</div>
         <div style="font-size:11px;color:${monSt.color}">${monSt.label}</div>
       </div>
@@ -17526,7 +17526,7 @@ function drawEvalCharts() {
     // exagera (parece el doble lo que subió un 10 %).
     const cAccent = cssVar('--accent-text','#8FA8EA'), cText = cssVar('--text','#e9e9ed'), cText2 = cssVar('--text2','#b7b9c6'),
           cText3 = cssVar('--text3','#969ab0'), cGrid = cssVar('--border','rgba(128,128,128,0.15)'), cWarm = cssVar('--warm','#ff9e5c');
-    const fBody = 'Manrope, sans-serif', fNum = "'Barlow Condensed', sans-serif";
+    const fBody = 'Manrope, sans-serif', fNum = fBody;
     const withAlpha = (hex, a) => { const m = /^#([0-9a-f]{6})$/i.exec(String(hex).trim()); if(!m) return 'rgba(143,168,234,'+a+')'; const n = parseInt(m[1],16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; };
     const axisTicks = {color:cText3, font:{family:fBody, size:11, weight:'600'}};
     const narrow = window.innerWidth < 520; // celular: gráfico más alto y menos números encima
@@ -18338,8 +18338,8 @@ function renderDashboard() {
   
   return `<div class="page-header dash-head">
     <div>
-      <div class="page-title">Dashboard</div>
-      <div class="page-subtitle">${new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}</div>
+      <div class="page-title">Inicio</div>
+      <div class="page-subtitle" id="dash-sub">${capFirst(new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'}))}</div>
     </div>
     <button class="abtn dash-refresh" onclick="loadDashboard()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>Actualizar</button>
   </div>
@@ -18519,9 +18519,8 @@ function injuryBadgesHtml({severity, zoneLabel, pain, athlete}) {
   const sevInfo = severityInfo(severity) || severityInfo('leve');
   const painC = getPainColor(pain);
   return `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
-    <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${sevInfo.dim};color:${sevInfo.color};white-space:nowrap">${sevInfo.label}</span>
-    <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--blue-dim);color:var(--blue);white-space:nowrap">${zoneLabel}</span>
-    <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${painC.bg};color:${painC.color};white-space:nowrap">dolor ${pain}/10</span>
+    <span class="st st-${({leve:'ok',moderada:'warn',grave:'bad'})[sevInfo.id]}">${sevInfo.label}</span>
+    <span class="st-t">${zoneLabel} · dolor <b style="color:${painC.color}">${pain}/10</b></span>
     ${athlete?teamBadgeHtml(athlete):''}
   </div>`;
 }
@@ -18787,6 +18786,10 @@ function renderDashboardContent() {
       <div class="dash-search"><input id="dash-search-inp" value="${esc(S.dashSearch||'')}" placeholder="Buscar atleta" oninput="setDashSearch(this.value)"></div>
     </div>
     <div id="dash-athlete-list">${renderDashboardAthleteList()}</div>`;
+  // Frase de estado del encabezado: cambia con los datos (no es un cartel de ayuda)
+  const subTxt = capFirst(new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})) + '. ' +
+    (attCount ? `${attCount} ${attCount===1?'atleta necesita':'atletas necesitan'} que ${attCount===1?'lo':'los'} mires antes de entrenar.` : 'Nadie requiere atención hoy.');
+  setTimeout(()=>{ const s=document.getElementById('dash-sub'); if(s) s.textContent=subTxt; });
   return html;
 }
 window.renderDashboardContent=renderDashboardContent;
@@ -19161,17 +19164,17 @@ function renderAthleteHome() {
     <div class="wellness-title sec-head">Control de carga<button class="sec-more" id="home-stats-link" onclick="navMenu('stats')">Ver estadísticas</button></div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:14px 0">
       <div class="ax-tap" style="text-align:center;padding:10px;border-right:1px solid var(--border)" onclick="openAcwrExplain('self')" title="Por qué está así">
-        <div style="font-size:22px;font-weight:800;font-family:'Barlow Condensed',sans-serif;color:${acwrSt.color}">${metrics.acwr?.toFixed(2)||'—'}</div>
+        <div style="font-size:22px;font-weight:800;font-family:var(--font-num);color:${acwrSt.color}">${metrics.acwr?.toFixed(2)||'—'}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:4px">ACWR ${infoBtn('acwr')}</div>
         <div style="font-size:11px;color:${acwrSt.color};margin-top:2px">${acwrSt.label}</div>
       </div>
       <div style="text-align:center;padding:10px;border-right:1px solid var(--border)">
-        <div style="font-size:22px;font-weight:800;font-family:'Barlow Condensed',sans-serif">${Math.round((metrics.monotony||0)*10)/10}</div>
+        <div style="font-size:22px;font-weight:800;font-family:var(--font-num)">${Math.round((metrics.monotony||0)*10)/10}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:4px">Monotonía ${infoBtn('monotony')}</div>
         <div style="font-size:11px;color:${getMonotonyStatus(metrics.monotony).color};margin-top:2px">${getMonotonyStatus(metrics.monotony).label}</div>
       </div>
       <div style="text-align:center;padding:10px">
-        <div style="font-size:22px;font-weight:800;font-family:'Barlow Condensed',sans-serif">${metrics.acuteUA}</div>
+        <div style="font-size:22px;font-weight:800;font-family:var(--font-num)">${metrics.acuteUA}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:4px">UA semana ${infoBtn('ua')}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px">${metrics.sessions} sesiones</div>
       </div>

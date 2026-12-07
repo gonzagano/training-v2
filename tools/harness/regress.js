@@ -20,6 +20,10 @@
   { const hd=document.querySelector('#dash-athlete-list .ar-head'); const shown=!!hd&&getComputedStyle(hd).display!=='none'; ok(!!hd&&shown===(innerWidth>=1240),'plantel: encabezado de columnas solo en pantalla ancha ('+innerWidth+')');
     ok(/Requieren atención \(\d+\)/.test(document.querySelector('#dash-att .att-side-t')?.textContent||'')&&!!document.querySelector('#dash-att .att-row.att-crit .att-av'),'panel de atención: título con cantidad y avatar'); }
   txtBad('dashboard con atajos');
+  // Sistema v2: título "Inicio", frase de estado que sale de los datos, molestia con una sola pastilla de estado
+  await wait(100);
+  ok(document.querySelector('.dash-head .page-title')?.textContent==='Inicio' && /atleta(s)? necesita(n)? que l(o|os) mires|Nadie requiere atención/.test(document.getElementById('dash-sub')?.textContent||''),'v2: encabezado Inicio con frase de estado');
+  ok(!!document.querySelector('.att-side .st.st-warn, .att-side .st.st-ok, .att-side .st.st-bad'),'v2: molestia reciente con pastilla de estado');
   switchView('atletas'); await wait(1500); txtBad('atletas'); ok(document.querySelectorAll('#atletas-list .ar-row').length===3,'atletas: 3 individuales');
   ok(document.querySelectorAll('#atletas-list .ar-row.ar-full .ar-load').length===3 && document.querySelectorAll('#atletas-list .ar-st').length===3 && !!document.querySelector('#atletas-list .ar-head'),'atletas: misma fila que el Dashboard (ACWR, UA y estado)');
   openAtleta('u0'); await wait(1200); for(const v of ['rutina','wellness','stats','evals','perfil']){ setAtletaSubview(v); await wait(800); txtBad('ficha '+v); }
