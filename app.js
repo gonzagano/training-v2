@@ -920,12 +920,14 @@ window.closeInfoModalIfOutside = closeInfoModalIfOutside;
 // `if(!confirm('...')) return; resto();` por
 // `showConfirmModal({message:'...', onConfirm: () => { resto(); }})`.
 // Sin onConfirm se comporta como alert() (un solo botón "Entendido").
-let _confirmModalCallback = null;
-function showConfirmModal({title, message, confirmLabel, danger, onConfirm} = {}) {
+let _confirmModalCallback = null, _confirmModalCancelCb = null;
+// cancelLabel/onCancel: el segundo botón también hace algo (p. ej. "Solo en la biblioteca"); tocar afuera no lo dispara.
+function showConfirmModal({title, message, confirmLabel, danger, onConfirm, cancelLabel, onCancel} = {}) {
   document.getElementById('confirm-modal-title').textContent = title || (onConfirm ? 'Confirmar' : 'Atención');
   document.getElementById('confirm-modal-body').textContent = message || '';
   const cancelBtn = document.getElementById('confirm-modal-cancel-btn');
   const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
+  cancelBtn.textContent = cancelLabel || 'Cancelar';
   if(onConfirm) {
     cancelBtn.style.display = '';
     confirmBtn.textContent = confirmLabel || 'Confirmar';
@@ -936,9 +938,12 @@ function showConfirmModal({title, message, confirmLabel, danger, onConfirm} = {}
     confirmBtn.className = 'abtn abtn-p';
   }
   _confirmModalCallback = onConfirm || null;
+  _confirmModalCancelCb = onCancel || null;
   document.getElementById('confirm-modal-overlay').classList.add('open');
 }
 window.showConfirmModal = showConfirmModal;
+function confirmModalCancel() { const cb = _confirmModalCancelCb; closeConfirmModal(); if(cb) cb(); }
+window.confirmModalCancel = confirmModalCancel;
 
 function confirmModalConfirm() {
   const cb = _confirmModalCallback;
@@ -949,7 +954,7 @@ window.confirmModalConfirm = confirmModalConfirm;
 
 function closeConfirmModal() {
   document.getElementById('confirm-modal-overlay').classList.remove('open');
-  _confirmModalCallback = null;
+  _confirmModalCallback = null; _confirmModalCancelCb = null;
 }
 window.closeConfirmModal = closeConfirmModal;
 
@@ -19305,7 +19310,7 @@ function openLibExerciseModal(id) {
   S._exFormTags = new Set(ex?.tags||[]);
   document.getElementById('exform-modal-title').textContent = ex ? 'Editar ejercicio' : 'Nuevo ejercicio';
   document.getElementById('exform-name-inp').value = ex?.name||'';
-  S._exFormDupOk = false;
+  S._exFormDupOk = false; S._exFormRenameAll = null;
   updateSimilarExercises('exform-name-inp','exform-dups',S._exFormEditId);
   document.getElementById('exform-video-inp').value = (id && S.videos[id]) || '';
   document.getElementById('exform-chart-sel').value = ex?.chartMode || 'auto';
@@ -19333,7 +19338,17 @@ function saveLibExerciseModal() {
     showConfirmModal({message:`Ya existe "${dupEx.e.name}" en la biblioteca. ¿Guardar otro con el mismo nombre?`, confirmLabel:'Guardar igual', onConfirm:()=>{ S._exFormDupOk=true; saveLibExerciseModal(); }});
     return;
   }
-  S._exFormDupOk = false;
+  // Nombre cambiado y el ejercicio está en rutinas: se pregunta si también se renombra ahí.
+  const oldName = S._exFormEditId ? (S.library.find(e=>e.id===S._exFormEditId)?.name||'') : '';
+  const refs = (S._exFormEditId && name!==oldName) ? routinesUsingLibEx(S._exFormEditId, oldName) : [];
+  if(refs.length && S._exFormRenameAll==null) {
+    const again = all=>{ S._exFormRenameAll = all; saveLibExerciseModal(); };
+    showConfirmModal({title:'Cambiar el nombre', message:`"${oldName}" está en ${refs.length} rutina${refs.length>1?'s':''}. ¿Cambiarle el nombre también ahí?`,
+      confirmLabel:'Sí, también en las rutinas', cancelLabel:'Solo en la biblioteca', onConfirm:()=>again(true), onCancel:()=>again(false)});
+    return;
+  }
+  const renameAll = !!S._exFormRenameAll && refs.length>0;
+  S._exFormDupOk = false; S._exFormRenameAll = null;
   const cm = document.getElementById('exform-chart-sel').value;
   const chartMode = (cm==='on'||cm==='off') ? cm : null;
   const exId = S._exFormEditId || genId();
@@ -19347,10 +19362,29 @@ function saveLibExerciseModal() {
   if(videoUrl) S.videos[exId]=videoUrl; else delete S.videos[exId];
   scheduleSave();
   closeExFormModal();
-  showToast('✓ Guardado');
+  if(renameAll) renameLibExInRoutines(exId, oldName, name, refs);
+  else showToast('✓ Guardado');
   renderMain();
 }
 window.saveLibExerciseModal = saveLibExerciseModal;
+
+// Rutinas de mi espacio que usan este ejercicio: por su vínculo con la biblioteca, o (las viejas,
+// sin vínculo) por el nombre de antes.
+function exMatchesLib(e, id, oldName) { return e.libId===id || (!e.libId && oldName && normTxt(e.name||'')===normTxt(oldName)); }
+function routinesUsingLibEx(id, oldName) {
+  return (S.routines||[]).filter(r=>inMySpace(r) && Object.values(r.sessions||{}).some(bs=>(bs||[]).some(b=>(b.categories||[]).some(c=>(c.exercises||[]).some(e=>exMatchesLib(e, id, oldName))))));
+}
+async function renameLibExInRoutines(id, oldName, newName, list) {
+  let failed = 0;
+  for(const r of list) {
+    Object.values(r.sessions||{}).forEach(bs=>(bs||[]).forEach(b=>(b.categories||[]).forEach(c=>(c.exercises||[]).forEach(e=>{
+      if(exMatchesLib(e, id, oldName)) { e.name = newName; e.libId = id; } // de paso, las viejas quedan vinculadas
+    }))));
+    try { await updateDocSafe(doc(db,'routines',r.id), {sessions: r.sessions}); } catch(e) { failed++; }
+  }
+  showToast(failed ? `Guardado, pero ${failed} rutina${failed>1?'s':''} no se pudo actualizar: revisá la conexión` : `✓ Guardado · nombre cambiado en ${list.length} rutina${list.length>1?'s':''}`);
+}
+window.routinesUsingLibEx = routinesUsingLibEx; window.renameLibExInRoutines = renameLibExInRoutines;
 
 function deleteFromExFormModal() {
   if(S._exFormEditId) deleteLibraryExercise(S._exFormEditId, closeExFormModal);

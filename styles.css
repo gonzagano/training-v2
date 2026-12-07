@@ -534,7 +534,7 @@ body{background:var(--bg);color:var(--text);font-size:17px}
 .video-url-inp{width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:var(--rsm);padding:9px 12px;color:var(--text);font-size:13px;outline:none;margin-bottom:10px;font-family:inherit}
 .video-url-inp:focus{border-color:var(--accent-text)}
 .video-preview{width:100%;border-radius:var(--rsm);margin-bottom:10px;aspect-ratio:16/9;background:var(--bg3)}
-.video-modal-btns{display:flex;gap:8px;justify-content:flex-end}
+.video-modal-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 
 /* ── MISC ────────────────────────────────────── */
 .empty-state{text-align:center;padding:40px 20px;color:var(--text2);font-size:15px;line-height:1.6}

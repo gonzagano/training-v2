@@ -210,7 +210,18 @@
     const tr=S.library.find(e=>getExerciseMainCategory(e.tags)&&getMissingLibRules(e.tags).length); if(tr) ok(/falta subcategoría/.test(document.getElementById('libname-'+tr.id).innerText),'biblioteca: con categoría pero sin subcategoría dice "falta subcategoría"');
     const used=S.library.find(e=>libExerciseRoutineCount(e.id)>0); deleteLibraryExercise(used.id); await wait(250);
     const cm=[...document.querySelectorAll('.open')].map(e=>e.innerText).join(' '); ok(/Está en \d+ rutina/.test(cm),'biblioteca: al borrar un ejercicio que está en rutinas lo avisa');
-    [...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.trim()==='Cancelar').forEach(b=>b.click()); await wait(200); ok(!!S.library.find(e=>e.id===used.id),'biblioteca: cancelar no lo borra'); }
+    [...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.trim()==='Cancelar').forEach(b=>b.click()); await wait(200); ok(!!S.library.find(e=>e.id===used.id),'biblioteca: cancelar no lo borra');
+    // renombrar: pregunta si también cambia en las rutinas (solo las del propio espacio)
+    const old=used.name, nn=old+' (renombrado)', nr=routinesUsingLibEx(used.id, old).length;
+    const inR=n=>{ const D=JSON.parse(localStorage.getItem('__db')); return Object.values(D.routines).filter(r=>JSON.stringify(r.sessions||{}).includes(JSON.stringify(n))).length; };
+    const rename=async(to, btnId)=>{ editLibraryExercise(used.id); await wait(250); document.getElementById('exform-name-inp').value=to; saveLibExerciseModal(); await wait(300);
+      const q=document.getElementById('confirm-modal-overlay'); const asked=q.classList.contains('open')&&/está en \d+ rutina/.test(q.innerText); document.getElementById(btnId).click(); await wait(600); return asked; };
+    ok(await rename(nn,'confirm-modal-cancel-btn')&&document.getElementById('confirm-modal-cancel-btn').textContent==='Solo en la biblioteca','renombrar: pregunta si cambia también en las rutinas');
+    ok(S.library.find(e=>e.id===used.id).name===nn&&inR(nn)===0&&inR(old)>0,'renombrar: "Solo en la biblioteca" no toca las rutinas');
+    await rename(old,'confirm-modal-cancel-btn'); await rename(nn,'confirm-modal-confirm-btn');
+    ok(nr>0&&inR(nn)>=nr&&!S.routines.some(r=>JSON.stringify(r.sessions||{}).includes(JSON.stringify(old))),'renombrar: "Sí" cambia el nombre en sus '+nr+' rutinas (y queda guardado)');
+    await rename(old,'confirm-modal-confirm-btn'); ok(S.library.find(e=>e.id===used.id).name===old&&inR(nn)===0,'renombrar: se puede volver al nombre original');
+    showConfirmModal({message:'x', onConfirm:()=>{}}); ok(document.getElementById('confirm-modal-cancel-btn').textContent==='Cancelar','confirmar: los demás diálogos siguen diciendo "Cancelar"'); closeConfirmModal(); }
   // ── categorías de la biblioteca: lista fija, mismo orden en Biblioteca y en el selector, sin familias ni cruces ──
   { const want=LIB_MAIN_CATEGORIES.filter(c=>S.library.some(e=>getExerciseMainCategory(e.tags)===c)).join("|"); const names=sel=>[...document.querySelectorAll(sel)].map(b=>(b.childNodes[0].textContent||"").trim());
     if(!S._libViewFilterOpen) toggleLibViewFilterDropdown(); await wait(250);
