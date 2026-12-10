@@ -21,6 +21,14 @@
       ok(db().users.u1.phone==='+5492215551234','ajustes: el teléfono queda en su propio usuario');
       ok(!db().users.u0.phone,'ajustes: el teléfono no cae en otro atleta');
       const j=document.getElementById('my-phone'); ok(j&&j.value==='+54 9 221 555 1234','ajustes: el teléfono se muestra prolijo'); } }
+  // Carga los mismos kilos en un ejercicio como lo haría el atleta: con series ("Cambiar
+  // kilos" + tocar cada serie) o, si el ejercicio no tiene número de series, en el campo de carga.
+  const putKg=async(exId,v)=>{ const row=()=>document.getElementById('exrow-'+exId);
+    const inp=row()?.querySelector('input.field-inp.load');
+    if(inp){ inp.value=String(v); inp.dispatchEvent(new Event('change',{bubbles:true})); return; }
+    // tocar cada serie (la marca y abre sus kilos) y escribir el peso
+    for(let i=0;i<row().querySelectorAll('.set-t').length;i++){ row().querySelectorAll('.set-t')[i].click();
+      const k=row().querySelector('.set-kg'); k.value=String(v); k.dispatchEvent(new Event('change',{bubbles:true})); } };
   // ── cargar un kilo en el primer ejercicio de la sesión ──
   switchView('session'); await wait(900);
   const sessions=Object.keys(S.assignedRoutine?.sessions||{});
@@ -30,12 +38,12 @@
   ok(!!row,'hay ejercicios en la sesión');
   if(row){
     const exId=row.id.replace('exrow-','');
-    const inp=row.querySelector('input.field-inp.load');
-    ok(!!inp,'hay campo de carga real');
-    if(inp){
-      inp.focus(); inp.value='83,5'; inp.dispatchEvent(new Event('change',{bubbles:true}));
+    const inp=row.querySelector('input.field-inp.load'), sets=!!row.querySelector('.set-t');
+    ok(!!inp||sets,'hay donde cargar los kilos (campo o series)');
+    if(inp||sets){
+      await putKg(exId,'83,5');
       await wait(500);
-      row.querySelector('.ex-check')?.click();
+      if(!sets) row.querySelector('.ex-check')?.click();
       await wait(3500);
       const raw=localStorage.getItem('__db')||'';
       const mine=JSON.stringify(db().personal?.u1||{});
@@ -43,8 +51,8 @@
       ok(!JSON.stringify(db().personal?.u2||{}).includes('83,5'),'la carga NO cayó en otro atleta');
       ok(!JSON.stringify(db().personal?.admin1||{}).includes('83,5'),'la carga NO cayó en el admin');
       renderMain(); await wait(600);
-      const again=document.querySelector('#exrow-'+exId+' input.field-inp.load');
-      ok(again && again.value==='83,5','la carga se ve al re-dibujar');
+      const again=sets?document.querySelector('#exrow-'+exId+' .set-t b')?.textContent:document.querySelector('#exrow-'+exId+' input.field-inp.load')?.value;
+      ok(again==='83,5','la carga se ve al re-dibujar ('+again+')');
       ok(document.querySelector('#exrow-'+exId+' .ex-check.checked'),'el tilde queda marcado');
       txtBad('sesión con carga');
     }
@@ -55,6 +63,53 @@
     // los bloques arrancan plegados: se mira el contenido del DOM, no solo lo visible
     ok(/hoy toca 82,5 kg/i.test(document.getElementById('main').textContent),'aparece "Hoy toca 82,5 kg" (redondeado al disco) en el ejercicio con %RM');
   }
+  // ── series como botones: tocar una serie guarda solo esa (con sus kilos); el tilde grande marca todas ──
+  { switchView('session'); await wait(400); S.currentSession='Día 1'; S.rmCalcTabActive=false; renderMain(); await wait(500);
+    const sk=()=>JSON.parse(localStorage.getItem('__db')).personal.u1.history?.[sessionKey(getRoutineWeek(),'Día 1')]?.exercises?.x1, row=()=>document.getElementById('exrow-x1');
+    ok(!!row()?.querySelector('.set-t'),'series: la sentadilla muestra las series como botones');
+    if(row()?.querySelector('.set-t')){
+      const d=getED(getRoutineWeek(),S.currentSession,'x1'); delete d.setDone; delete d.setKg; d.load=''; d.checked=false; renderMain(); await wait(300);
+      const n=row().querySelectorAll('.set-t').length, kg0=row().querySelector('.set-t b').textContent, prog0=document.querySelector('#sess-prog b')?.textContent;
+      ok(kg0==='82,5','series: cada serie arranca con lo que toca hoy ('+kg0+')');
+      row().querySelector('.set-t').click(); await wait(1500);
+      const e=sk();
+      ok(e&&e.setDone?.[0]===true&&e.setDone.filter(Boolean).length===1&&e.load==='82,5'&&!e.checked,'series: tocar la serie 1 guarda solo esa, con sus kilos ('+JSON.stringify(e&&{d:e.setDone,l:e.load,c:e.checked})+')');
+      ok(!!prog0&&document.querySelector('#sess-prog b').textContent!==prog0,'series: la barra de arriba suma la serie ('+prog0+' → '+document.querySelector('#sess-prog b')?.textContent+')');
+      ok(document.getElementById('rest-timer-fab')?.classList.contains('rt-run')&&document.getElementById('rest-timer-panel')?.style.display!=='block','series: al terminar una serie arranca el descanso (en el botón, sin tapar las series)');
+      ok(/Serie 1/.test(row().querySelector('.set-ed')?.textContent||'')&&!!row().querySelector('.set-ed .set-kg'),'series: al tocar la serie se abren sus kilos ahí mismo');
+      row().querySelectorAll('.set-ed .set-adj')[1].click(); await wait(1200);
+      ok(sk()?.setKg?.[0]==='85'&&sk()?.load==='85'&&row().querySelector('.set-t b').textContent==='85','series: el + sube 2,5 kg esa serie ('+sk()?.load+')');
+      row().querySelector('.set-t').click(); await wait(300);
+      ok(row().querySelector('.set-t').classList.contains('on'),'series: tocar una serie ya hecha no la desmarca');
+      row().querySelector('.set-ed .set-edit').click(); await wait(1200);
+      ok(sk()?.setDone?.[0]===false&&!row().querySelector('.set-t').classList.contains('on'),'series: "Desmarcar" la desmarca');
+      row().querySelector('.set-t').click(); await wait(300);
+      row().querySelector('.ex-check').click(); await wait(1500);
+      const e2=sk();
+      ok(e2&&e2.setDone.length===n&&e2.setDone.every(Boolean)&&e2.checked&&e2.load==='85/82,5/82,5/82,5','series: el tilde grande marca todas ('+(e2&&e2.load)+')');
+      ok(!JSON.stringify(JSON.parse(localStorage.getItem('__db')).personal.u2||{}).includes('setDone'),'series: no cae en otro atleta');
+      resetRestTimer(); txtBad('sesión con series'); } }
+  // ── wellness por pasos: una pregunta por pantalla, horas con − / +, frase al final ──
+  { const dd=new Date(); dd.setDate(dd.getDate()-2); const wk=toLocalDateStr(dd);
+    delete S.wellness[wk]; S._wStep=null; S.wellnessViewDate=wk; switchView('wellness'); await wait(600);
+    const q=()=>document.querySelector('.wl-q')?.textContent;
+    ok(q()==='Fatiga','wellness: arranca por la primera pregunta ('+q()+')');
+    document.querySelector('.wl-face').click(); await wait(450);
+    ok(q()==='Calidad del sueño','wellness: al tocar una carita pasa sola a la siguiente ('+q()+')');
+    document.querySelector('.wl-face').click(); await wait(450);
+    ok(q()==='Horas de sueño','wellness: tercera pregunta, las horas de sueño ('+q()+')');
+    document.querySelectorAll('.wl-adj')[0].click(); await wait(200);
+    ok(/7,5 h/.test(document.getElementById('wl-hnum')?.textContent||''),'wellness: el − baja media hora (8 → 7,5)');
+    document.querySelector('.wl-steps .wellness-submit').click(); await wait(300);
+    ok(q()==='Estrés','wellness: Siguiente pasa a Estrés ('+q()+')');
+    for(let i=0;i<3;i++){ document.querySelector('.wl-face').click(); await wait(450); }
+    ok(!document.querySelector('.wl-q')&&/100%/.test(document.querySelector('.wl-score')?.textContent||'')&&!document.querySelector('.wl-phr'),'wellness: al final el puntaje (100 %), todavía sin frases ('+(document.querySelector('.wl-score')?.textContent||'').trim()+')');
+    document.querySelector('.wl-steps .wellness-submit').click(); await wait(2500);
+    const sv=JSON.parse(localStorage.getItem('__db')).personal.u1.wellness?.[wk];
+    ok(sv&&sv.submitted&&sv.fatiga===5&&sv['sueño_horas']===7.5&&sv.humor===5,'wellness por pasos: queda guardado en personal/u1 ('+JSON.stringify(sv)+')');
+    ok(wellnessPhrases({'sueño_horas':4,fatiga:1},40).some(p=>/Dormiste 4 h/.test(p))&&wellnessPhrases({},90)[0].startsWith('Estás muy bien')&&wellnessPhrases({},40)[0].includes('contale al profe'),'wellness: las frases salen del puntaje y de las respuestas');
+    ok(document.documentElement.scrollWidth<=innerWidth+1,'wellness por pasos: sin scroll horizontal');
+    S.wellnessViewDate=null; S._wStep=null; txtBad('wellness por pasos'); }
   // ── la carga de su deporte dice "Entrenamiento de handball" (lo hereda del equipo) ──
   ok(mySport()==='Handball','deporte del atleta: lo toma de su equipo ('+mySport()+')');
   { const pel=LOAD_ACTIVITIES.find(x=>x.key==='pelota'); const h=renderLoadItemRow(pel, todayLocal(), mySport()); ok(/Entrenamiento de handball/.test(h)&&h.includes('<svg class="sp-ic"'),'carga del atleta: "Entrenamiento de handball" con dibujo'); ok(!/Pelota/.test(h),'carga del atleta: ya no dice "Pelota"'); }
@@ -90,7 +145,7 @@
   // ── el atleta registra kilos y RPE → su RM se actualiza solo ──
   { switchView('session'); await wait(500); S.currentSession='Día 1'; S.rmCalcTabActive=false; renderMain(); await wait(500);
     const row=document.getElementById('exrow-x1'); ok(!!row,'sesión: está la sentadilla');
-    if(row){ const ld=row.querySelector('input.field-inp.load'); ld.value='100'; ld.dispatchEvent(new Event('change',{bubbles:true}));
+    if(row){ await putKg('x1',100);
       const rp=row.querySelector('select.rpe-sel'); ok(!!rp&&[...rp.options].some(o=>o.value==='8.5'&&o.textContent==='8,5')&&rp.options[1].value==='10','sesión: el RPE es una lista con medios puntos (8,5) y el 10 arriba'); rp.value='8'; rp.dispatchEvent(new Event('change',{bubbles:true})); await wait(1500);
       const pr=prescribedRepsForRM(getExPrescriptionForWeek(S.assignedRoutine.sessions['Día 1'].flatMap(b=>b.categories[0].exercises).find(x=>x.id==='x1'), toRoutineRelativeWeek(getRoutineWeek(),S.userData)).reps).reps;
       const want=Math.round(100/rpePct(pr,8)*2)/2;
@@ -106,7 +161,7 @@
       const pk='w'+(getRoutineWeek()-1)+'-'+S.currentSession, keepPk=S.history[pk];
       S.history[pk]={...(keepPk||{}), date:todayLocal(), exercises:{...(keepPk?.exercises||{}), x1:{...(keepPk?.exercises?.x1||{}), load:100}}};
       { const m=loadSeriesMax(findExInAssignedRoutine('x1')).max; ok(m>0,'récord: hay cargas anteriores de la sentadilla para comparar ('+m+')');
-        const ld=()=>document.getElementById('exrow-x1').querySelector('input.field-inp.load'), put=v=>{ const i=ld(); i.value=String(v); i.dispatchEvent(new Event('change',{bubbles:true})); };
+        const put=v=>putKg('x1',v);
         const pill=()=>document.getElementById('rec-pill');
         put(m-10); await wait(1500); ok(!pill()&&!document.getElementById('record-card'),'récord: una carga menor a la máxima no marca récord');
         put(m+5); await wait(1500);

@@ -2278,6 +2278,7 @@ function getProgramWeekRangeLabel(weekNum) {
 window.getProgramWeekRangeLabel = getProgramWeekRangeLabel;
 
 function sessionKey(w,s) { return `w${w}-${s}`; }
+window.sessionKey = sessionKey;
 
 // ── REGISTROS DE LA PLANIFICACIÓN ANTERIOR EN LA MISMA SEMANA ──────────────
 // El progreso se guarda por "semana absoluta + nombre del día" (w12-Lunes).
@@ -2349,6 +2350,7 @@ function getED(w,s,id) {
   if(!sd.exercises[id]) sd.exercises[id]={series:'',reps:'',pct:'',ms:'',load:'',rpe:'',checked:false};
   return sd.exercises[id];
 }
+window.getED = getED;
 // Resuelve qué le corresponde a un ejercicio en una semana puntual. Si el
 // ejercicio tiene progresión semanal cargada (ex.progression), usa el valor
 // de esa semana (repitiendo la última semana definida si la rutina dura más
@@ -3667,7 +3669,9 @@ function renderSession() {
     }
     return header + `<div class="empty-state">Sin bloques en esta sesión.</div>`;
   }
-  return header + weekBrowser + blocks.map(b=>renderBlock(b)).join('')
+  if(!S.isAdmin) S._setDef = {};
+  const blocksHtml = blocks.map(b=>renderBlock(b)).join(''); // arma S._setDef, que usa la barra
+  return header + weekBrowser + (S.isAdmin ? '' : sessProgHtml()) + blocksHtml
     + `<button class="finish-btn" onclick="finishSession()">✓ Marcar sesión como completada</button>`;
 }
 window.renderSession = renderSession;
@@ -3790,6 +3794,24 @@ function renderExRow(ex,blockId,catIdx,forceReadOnly=false) {
   const suggestedKg = (pctParts.length && rmValue)
     ? pctParts.map(p=>{ const n=parseDecimal(p); return isNaN(n)?'?':fmtKg(roundPlate((n/100)*rmValue)); }).join('/')
     : null;
+  // Series como botones (solo el atleta, y solo si la rutina dice un número de series):
+  // cada serie arranca con los kilos que tocan y se tilda al terminarla.
+  const nSets = isAthleteMode ? exSetCount(prescSeries) : 0;
+  const defKg = (pctParts.length && rmValue) ? pctParts.map(p=>{ const n=parseDecimal(p); return isNaN(n)?null:fmtKg(roundPlate((n/100)*rmValue)); }) : [];
+  const setDef = nSets ? ((S._setDef = S._setDef||{})[ex.id] = {n:nSets, kg:Array.from({length:nSets},(_,i)=>defKg.length?defKg[Math.min(i,defKg.length-1)]:null)}) : null;
+  const setsHtml = setDef ? (()=>{
+    const st = exSetState(d, setDef), next = st.done.indexOf(false), sel = S._setSel?.ex===ex.id ? S._setSel.i : -1;
+    // La serie tocada abre abajo sus kilos (− / número / +), por si levantó otro peso.
+    const ed = sel>=0 && sel<st.kg.length ? `<div class="set-ed">
+        <span>Serie ${sel+1}</span>
+        <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},-2.5)" aria-label="Menos kilos">−</button>
+        <input class="set-kg" type="text" inputmode="decimal" aria-label="Kilos de la serie ${sel+1}" placeholder="kg" value="${attrEsc(st.kg[sel]??'')}" onchange="setSetKg('${ex.id}',${sel},this.value,false)">
+        <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},2.5)" aria-label="Más kilos">+</button>
+        ${st.done[sel] ? `<button type="button" class="set-edit" onclick="undoSet('${ex.id}',${sel})">Desmarcar</button>` : ''}
+      </div>` : '';
+    return `<div class="set-grid">${st.kg.map((k,i)=>
+      `<button type="button" class="set-t${st.done[i]?' on':''}${i===next?' next':''}${i===sel?' sel':''}" onclick="toggleSet('${ex.id}',${i})"><small>Serie ${i+1}</small><b>${k??'—'}</b><small>kg</small></button>`).join('')}</div>${ed}`;
+  })() : '';
   // Dosis del atleta en UNA línea grande: "4 × 8", con rango "4 × 6–8", o
   // solo las repeticiones si no hay series ("5 · 3 · 2 · 1" queda tal cual);
   // la intensidad al lado, y si el ejercicio tiene %RM y el atleta cargó su RM,
@@ -3833,10 +3855,11 @@ function renderExRow(ex,blockId,catIdx,forceReadOnly=false) {
       ${prescRow}
       ${isAthleteMode && S.coachNotes?.[ex.id]?.text ? `<div class="coach-note"><b>Nota de tu profe</b>${String(S.coachNotes[ex.id].text).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>` : ''}
       ${isAthleteMode ? trendChipHtml(S.userData, S.history, S.assignedRoutine, S.currentWeek, ex, "openProgressionModal('"+ex.id+"','"+displayExName.replace(/'/g,"\\'")+"')").replace('class="trend-chip"','class="trend-chip" style="margin:0 0 8px"') : ''}
+      ${setsHtml}
       <div class="ex-fields">
         ${isAthleteMode ? `
-          <div class="field-box"><span class="field-lbl" style="color:var(--green)">Carga real (kg)</span>
-            <input class="field-inp load" type="text" placeholder="—" value="${d.load||''}" onchange="setField('${ex.id}','load',this.value)" style="border-color:rgba(212,100,122,0.35)"></div>
+          ${setDef ? '' : `<div class="field-box"><span class="field-lbl" style="color:var(--green)">Carga real (kg)</span>
+            <input class="field-inp load" type="text" placeholder="—" value="${d.load||''}" onchange="setField('${ex.id}','load',this.value)" style="border-color:rgba(212,100,122,0.35)"></div>`}
           <div class="field-box"><span class="field-lbl" style="color:var(--amber)">${intensityType} ejercicio</span>
             ${rpeSelectHtml(d.rpe, isRIR, `setField('${ex.id}','rpe',this.value);this.style.borderColor=this.value?getIntensityColor(+this.value,'${intensityType}'):''`, `border-color:${d.rpe?getIntensityColor(+String(d.rpe).replace(',','.'),intensityType):'rgba(198,124,15,0.4)'}`)}</div>
           ${vbtF}
@@ -3896,6 +3919,9 @@ function stampExerciseName(d, exId) {
 
 function toggleCheck(exId) {
   const d=getED(getRoutineWeek(),S.currentSession,exId);
+  // Con series: el tilde grande marca (o desmarca) todas las series juntas.
+  const def = !S.isAdmin && S._setDef?.[exId];
+  if(def) { const st=exSetState(d,def), all=!st.done.every(Boolean); st.done=st.done.map(()=>all); saveSetState(exId, st); return; }
   stampExerciseName(d, exId);
   d.checked=!d.checked;
   const rowEl=document.querySelector(`#exrow-${exId}`);
@@ -3960,6 +3986,84 @@ function setField(exId,field,val) {
   if(field==='load' || field==='rpe') athleteAutoRM();
 }
 window.setField=setField;
+
+// ── SERIES COMO BOTONES ──
+// Se guarda en el mismo registro del ejercicio: setDone (qué series hizo), setKg (kilos
+// de cada serie) y, como siempre, load = kilos de las series hechas ("80/80/82,5", o "80"
+// si hizo todas con el mismo peso). Así el RM automático, el gráfico y la ficha del
+// profe siguen leyendo load como antes.
+const exSetCount = s => { const m = /^\s*(\d{1,2})\s*$/.exec(String(s??'')); return m && +m[1]>=1 && +m[1]<=12 ? +m[1] : 0; };
+const kgTxt = n => String(n).replace('.',',');
+function exSetState(d, def) {
+  const n = def.n;
+  if(Array.isArray(d.setDone)) return {done:Array.from({length:n},(_,i)=>!!d.setDone[i]), kg:Array.from({length:n},(_,i)=>d.setKg?.[i]??def.kg[i]??null)};
+  // Cargado antes de las series, o por el profe desde la ficha: "100" con tilde = todas
+  // a 100; "80/85" = las primeras series hechas con esos kilos.
+  const sets = parseLoadSets(d.load).map(s=>kgTxt(s.kg));
+  const one = sets.length===1 && !!d.checked;
+  return {
+    done: Array.from({length:n},(_,i)=> one || i<sets.length || (!sets.length && !!d.checked)),
+    kg: Array.from({length:n},(_,i)=> one ? sets[0] : (sets[i] ?? def.kg[i] ?? null)),
+  };
+}
+function saveSetState(exId, st, redraw=true) {
+  const d = getED(getRoutineWeek(), S.currentSession, exId);
+  d.setDone = st.done; d.setKg = st.kg; d.checked = st.done.every(Boolean);
+  const ks = st.kg.filter((k,i)=>st.done[i] && k!=null && k!=='');
+  const load = (d.checked && ks.length===st.kg.length && ks.every(k=>k===ks[0])) ? ks[0] : ks.join('/');
+  setField(exId, 'load', load); // guarda, mira si es récord y mueve el RM
+  if(redraw) rerenderExRow(exId);
+}
+function toggleSet(exId, i) {
+  const def = S._setDef?.[exId]; if(!def) return;
+  const st = exSetState(getED(getRoutineWeek(), S.currentSession, exId), def);
+  S._setSel = {ex:exId, i}; // tocar una serie siempre abre sus kilos; si ya estaba hecha, no la desmarca
+  if(st.done[i]) { rerenderExRow(exId); return; }
+  st.done[i] = true;
+  saveSetState(exId, st);
+  if(st.done.includes(false)) { setRestTimerPreset(90); toggleRestTimerRun(); } // arranca el descanso entre series
+}
+window.toggleSet = toggleSet;
+function undoSet(exId, i) {
+  const def = S._setDef?.[exId]; if(!def) return;
+  const st = exSetState(getED(getRoutineWeek(), S.currentSession, exId), def);
+  st.done[i] = false; S._setSel = null;
+  saveSetState(exId, st);
+}
+window.undoSet = undoSet;
+function setSetKg(exId, i, v, redraw=true) {
+  const def = S._setDef?.[exId]; if(!def) return;
+  const st = exSetState(getED(getRoutineWeek(), S.currentSession, exId), def);
+  st.kg[i] = String(v).trim() || null;
+  saveSetState(exId, st, redraw);
+  // Sin redibujar (el foco puede estar yendo a otra serie): solo se actualiza el número de la casilla.
+  if(!redraw) { const b = document.querySelectorAll('#exrow-'+exId+' .set-t b')[i]; if(b) b.textContent = st.kg[i] ?? '—'; }
+}
+window.setSetKg = setSetKg;
+function stepSetKg(exId, i, delta) {
+  const def = S._setDef?.[exId]; if(!def) return;
+  const cur = parseDecimal(String(exSetState(getED(getRoutineWeek(), S.currentSession, exId), def).kg[i] ?? '0'));
+  setSetKg(exId, i, kgTxt(Math.max(0, Math.round(((isNaN(cur)?0:cur)+delta)*10)/10)));
+}
+window.stepSetKg = stepSetKg;
+function rerenderExRow(exId) {
+  const row = document.getElementById('exrow-'+exId); if(!row) return;
+  for(const b of getCurrentBlocks()) b.categories.forEach((c,ci)=>c.exercises.forEach(ex=>{ if(ex.id===exId) row.outerHTML = renderExRow(ex, b.id, ci); }));
+  updateBlockCheckmark(document.getElementById('exrow-'+exId));
+  const sp = document.getElementById('sess-prog'); if(sp) sp.outerHTML = sessProgHtml();
+}
+// Barra de arriba de la sesión: series hechas (los ejercicios sin número de series cuentan como 1).
+function sessProgHtml() {
+  let tot=0, done=0, anySets=false;
+  for(const b of getCurrentBlocks()) for(const c of b.categories) for(const ex of c.exercises) {
+    const d = getED(getRoutineWeek(), S.currentSession, ex.id), def = S._setDef?.[ex.id];
+    if(def) { anySets=true; tot+=def.n; done+=exSetState(d,def).done.filter(Boolean).length; }
+    else { tot++; if(d.checked) done++; }
+  }
+  if(!tot) return '';
+  const p = Math.round(done/tot*100);
+  return `<div class="sess-prog" id="sess-prog"><div class="sp-row"><b>${done} de ${tot} ${anySets?'series':'ejercicios'}</b><span>${p} %</span></div><div class="sp-bar"><i style="width:${p}%"></i></div></div>`;
+}
 
 // Igual criterio que la barra de horas de sueño: mientras se arrastra
 // (oninput) solo se actualiza la etiqueta, nada se guarda ni se toca en
@@ -6043,8 +6147,9 @@ function renderWellness() {
   const dateLabel=isToday?`Hoy - ${fullDateStr}`:fullDateStr;
 
   // Desktop: two-column layout. Mobile: stacked.
-  let html = `<div class="page-header">
+  let html = `<div class="page-header" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
     <div class="page-title">Wellness</div>
+    ${isToday?`<span class="st ${w.submitted?'st-ok':'st-warn'}">${w.submitted?'✓ Hecho':'Pendiente de hoy'}</span>`:''}
   </div>
   <div style="background:var(--bg2);border:1.5px solid var(--border2);box-shadow:0 1px 3px rgba(18,21,28,0.06);border-radius:var(--r);padding:10px 12px 8px;margin-bottom:14px">
   ${renderWellnessDayStrip(wKey)}
@@ -6067,60 +6172,7 @@ function renderWellness() {
       <div>`;
   }
 
-  // Wellness card
-  html += `<div class="wellness-card">
-    <div class="wellness-title">${isToday?'¿Cómo estás hoy?':'¿Cómo estuviste ese día?'}</div>
-    `;
-
-  WELLNESS_ITEMS.forEach(item=>{
-    const val=w[item.key]||0;
-    const selOpt=item.options.find(o=>o.v===val);
-    const selColor = val ? `hsl(${Math.round((val-1)/4*120)},65%,var(--wl-txt-l))` : 'var(--text3)';
-    html+=`<div class="hooper-item">
-      <div class="hooper-label">
-        <span>${item.label}</span>
-        <span style="color:${selColor};font-size:13px;font-weight:700">${selOpt?selOpt.label:'—'}</span>
-      </div>
-      <div class="hooper-scale">
-        ${item.options.map(o=>{
-          const color=`hsl(${Math.round((o.v-1)/4*120)},65%,45%)`;
-          return `<div class="hooper-dot ${val===o.v?'sel':''}" style="${val===o.v?`background:${color}`:''}" onclick="setHooper('${wKey}','${item.key}',${o.v})" title="${o.label}">${o.emoji}</div>`;
-        }).join('')}
-      </div>
-    </div>`;
-  });
-
-  // Sueño: horas reales, no una calificación subjetiva
-  const hours = w.sueño_horas!==undefined && w.sueño_horas!==null && w.sueño_horas!=='' ? +w.sueño_horas : null;
-  const sleepCat = sleepHoursCategory(hours);
-  const sleepPct = hours!==null ? Math.round((hours/12)*100) : 0;
-  html+=`<div class="hooper-item">
-    <div class="hooper-label">
-      <span>Horas de sueño</span>
-      <span style="color:${sleepCat?sleepCat.color:'var(--text3)'};font-size:13px;font-weight:700">${hours!==null?`${hours}h · ${sleepCat.label}`:'—'}</span>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;margin:4px 0 2px">
-      <span style="font-size:11px;color:var(--text3);white-space:nowrap">0h</span>
-      <input type="range" min="0" max="12" step="0.5" value="${hours||0}"
-        style="flex:1;-webkit-appearance:none;height:6px;border-radius:3px;outline:none;cursor:pointer;accent-color:${sleepCat?sleepCat.color:'var(--border2)'};background:linear-gradient(to right,${sleepCat?sleepCat.color:'var(--border2)'} ${sleepPct}%,var(--bg3) ${sleepPct}%)"
-        oninput="updateSleepHoursLive(this)" onchange="updateSleepHours('${wKey}',this)">
-      <span style="font-size:11px;color:var(--text3);white-space:nowrap">12h+</span>
-    </div>
-      </div>`;
-
-  html+=`<div id="wellness-score-section-${wKey}">
-  <div class="hooper-score-box">
-    <div>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Score de hoy</div>
-      <div class="hooper-score-val" style="color:${wState.color}" ${allFilled?`data-countup="${pct}" data-suffix="%"`:''}>${allFilled?pct+'%':'—'}</div>
-          </div>
-    <div style="text-align:right">
-      <div class="hooper-score-label" style="color:${wState.color};font-weight:700">${allFilled?wState.label:'Completá todos los ítems'}</div>
-    </div>
-  </div>
-  ${allFilled?`<button class="wellness-submit" onclick="submitWellness('${wKey}')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>Guardar registro${isToday?' de hoy':''}</button>`:''}
-  </div>
-  </div>`;
+  html += renderWellnessSteps(wKey, w, isToday);
 
   // Carga del día: Gimnasio / Pelota / Partido — siempre disponible, tenga o no
   // rutina cargada. Alimenta directamente el cálculo de ACWR/monotonía/strain.
@@ -6176,6 +6228,109 @@ function renderWellness() {
   }
 
   return html;
+}
+
+// ── WELLNESS POR PASOS: una pregunta por pantalla (1 · 2 · … · ★) ──
+// Los datos se guardan igual que antes (mismos campos de S.wellness[fecha]);
+// solo cambia cómo se pregunta. Al final: puntaje, frases y "Guardar registro".
+const WELL_STEPS = ['fatiga','sueño_calidad','sueño_horas','estres','dolor_muscular','humor'];
+const WELL_Q = {fatiga:'¿Qué tan cansado estás?', sueño_calidad:'¿Cómo dormiste?', sueño_horas:'¿Cuántas horas dormiste?', estres:'¿Cómo estás de estrés?', dolor_muscular:'¿Cómo está tu cuerpo?', humor:'¿Cómo estás de ánimo?'};
+const wellHas = (w,k) => k==='sueño_horas' ? (w[k]!==undefined && w[k]!==null && w[k]!=='') : !!w[k];
+const fmtH = h => String(h).replace('.',',');
+function wellStepOf(wKey, w) {
+  if(S._wStep?.key===wKey) return S._wStep.i;
+  const i = w.submitted ? -1 : WELL_STEPS.findIndex(k=>!wellHas(w,k));
+  return i<0 ? WELL_STEPS.length : i;
+}
+function wellGo(wKey, i) {
+  S._wStep = {key:wKey, i};
+  renderMain();
+  document.querySelector('.wl-steps')?.scrollIntoView({block:'nearest'});
+}
+window.wellGo = wellGo;
+function wellPick(wKey, key, v) {
+  if(!S.wellness[wKey]) S.wellness[wKey]={};
+  S.wellness[wKey][key]=v;
+  markWellnessDirty(wKey); scheduleSave();
+  const i = WELL_STEPS.indexOf(key);
+  S._wStep = {key:wKey, i}; renderMain();
+  setTimeout(()=>{ if(S._wStep?.key===wKey && S._wStep.i===i) wellGo(wKey, i+1); }, 200);
+}
+window.wellPick = wellPick;
+function wellHours(wKey, h) {
+  h = Math.max(0, Math.min(12, Math.round(h*2)/2));
+  if(!S.wellness[wKey]) S.wellness[wKey]={};
+  S.wellness[wKey]['sueño_horas']=h;
+  markWellnessDirty(wKey); scheduleSave();
+  S._wStep = {key:wKey, i:WELL_STEPS.indexOf('sueño_horas')}; renderMain();
+}
+window.wellHours = wellHours;
+function wellHoursLive(input) {
+  const h=+input.value, cat=sleepHoursCategory(h), n=document.getElementById('wl-hnum'), c=document.getElementById('wl-hcat');
+  if(n) n.textContent=fmtH(h)+' h';
+  if(c) { c.textContent=cat.label; c.style.color=cat.color; }
+}
+window.wellHoursLive = wellHoursLive;
+function wellHoursNext(wKey) {
+  const w=S.wellness[wKey]||{};
+  if(!wellHas(w,'sueño_horas')) wellHours(wKey, 8); // vio 8 h en pantalla y tocó Siguiente
+  wellGo(wKey, WELL_STEPS.indexOf('sueño_horas')+1);
+}
+window.wellHoursNext = wellHoursNext;
+// Frase de estado según el puntaje, más hasta 2 consejos según lo que respondió.
+function wellnessPhrases(w, pct) {
+  if(pct==null) return [];
+  const out = [pct>=85 ? 'Estás muy bien: buen día para apretar en el entrenamiento.'
+    : pct>=75 ? 'Estás bien: entrená como está planificado.'
+    : pct>=50 ? 'Día normal: escuchá al cuerpo y avisale al profe si algo no va.'
+    : 'Hoy no estás al 100 %: contale al profe cómo estás antes de entrenar.'];
+  const tips = [];
+  if(wellHas(w,'sueño_horas') && +w['sueño_horas']<=5) tips.push(`Dormiste ${fmtH(+w['sueño_horas'])} h: tratá de acostarte más temprano esta noche.`);
+  else if(w['sueño_calidad'] && w['sueño_calidad']<=2) tips.push('Dormiste las horas, pero descansaste mal.');
+  if(w.fatiga && w.fatiga<=2) tips.push('Mucho cansancio: hidratate y comé bien antes de entrenar.');
+  if(w.dolor_muscular && w.dolor_muscular<=2) tips.push('Si el dolor es en un lugar puntual, marcalo en el mapa de molestias.');
+  if(w.estres && w.estres<=2) tips.push('Mucho estrés: unos minutos de respiración tranquila ayudan.');
+  if(w.humor && w.humor<=2) tips.push('Si te pasa algo, hablalo con tu profe.');
+  return out.concat(tips.slice(0,2));
+}
+window.wellnessPhrases = wellnessPhrases;
+function renderWellnessSteps(wKey, w, isToday) {
+  const {pct, allFilled} = getWellnessScore(w), st = getWellnessState(allFilled?pct:null);
+  const N = WELL_STEPS.length, i = wellStepOf(wKey, w);
+  const dots = WELL_STEPS.map((k,j)=>`<button type="button" class="wl-dot${j===i?' on':wellHas(w,k)?' done':''}" onclick="wellGo('${wKey}',${j})" aria-label="Pregunta ${j+1}">${j+1}</button>`).join('')
+    + `<button type="button" class="wl-dot${i===N?' on':''}" onclick="wellGo('${wKey}',${N})" aria-label="Resumen">★</button>`;
+  let body;
+  if(i<N) {
+    const k = WELL_STEPS[i], item = WELLNESS_ITEMS.find(x=>x.key===k);
+    let ans;
+    if(item) {
+      ans = `<div class="wl-faces">${[...item.options].reverse().map(o=>`<button type="button" class="wl-face${w[k]===o.v?' on':''}" onclick="wellPick('${wKey}','${k}',${o.v})"><span>${o.emoji}</span>${o.label}</button>`).join('')}</div>`;
+    } else {
+      const shown = wellHas(w,k) ? +w[k] : 8, cat = sleepHoursCategory(shown);
+      ans = `<div class="wl-hours">
+          <button type="button" class="wl-adj" onclick="wellHours('${wKey}',${shown-0.5})" aria-label="Media hora menos">−</button>
+          <div><div class="wl-hnum" id="wl-hnum">${fmtH(shown)} h</div><div class="wl-hcat" id="wl-hcat" style="color:${cat.color}">${cat.label}</div></div>
+          <button type="button" class="wl-adj" onclick="wellHours('${wKey}',${shown+0.5})" aria-label="Media hora más">+</button>
+        </div>
+        <input type="range" class="wl-range" min="0" max="12" step="0.5" value="${shown}" aria-label="Horas de sueño" oninput="wellHoursLive(this)" onchange="wellHours('${wKey}',+this.value)">
+        <button type="button" class="wellness-submit" onclick="wellHoursNext('${wKey}')">Siguiente</button>`;
+    }
+    body = `<div class="wl-q">${item?item.label:'Horas de sueño'}</div><div class="wl-qs">${WELL_Q[k]}</div>${ans}`
+      + (i>0 ? `<button type="button" class="wl-back" onclick="wellGo('${wKey}',${i-1})">‹ Volver</button>` : '');
+  } else {
+    const rows = WELL_STEPS.map((k,j)=>{
+      const item = WELLNESS_ITEMS.find(x=>x.key===k), o = item ? item.options.find(x=>x.v===w[k]) : null;
+      const txt = item ? (o ? o.emoji+' '+o.label : '—') : (wellHas(w,k) ? fmtH(+w[k])+' h · '+sleepHoursCategory(w[k]).label : '—');
+      return `<button type="button" class="wl-sum-r" onclick="wellGo('${wKey}',${j})"><span>${item?WELLNESS_SHORT_LABEL[k]:'Horas de sueño'}</span><b>${txt}</b></button>`;
+    }).join('');
+    // shortcut: frases apagadas hasta que el profe las diseñe; para prenderlas: allFilled ? wellnessPhrases(w, pct) : []
+    const ph = [];
+    body = `<div class="wl-score"><div class="hooper-score-val" style="color:${st.color}">${allFilled?pct+'%':'—'}</div><div class="hooper-score-label" style="color:${st.color};font-weight:700">${allFilled?st.label:'Te faltan respuestas'}</div></div>
+      ${ph.length?`<div class="wl-phr">${ph.map(p=>`<p>${p}</p>`).join('')}</div>`:''}
+      <div class="wl-sum">${rows}</div>
+      ${allFilled && !w.submitted ? `<button class="wellness-submit" onclick="submitWellness('${wKey}')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>Guardar registro${isToday?' de hoy':''}</button>` : ''}`;
+  }
+  return `<div class="wellness-card wl-steps"><div class="wl-dots">${dots}</div>${body}</div>`;
 }
 
 function renderBodySVG(side) {
@@ -19705,6 +19860,9 @@ function updateRestTimerDisplay() {
   const m = Math.floor(Math.abs(s)/60), r = Math.abs(s)%60;
   el.textContent = (s<0?'-':'')+m+':'+String(r).padStart(2,'0');
   el.classList.toggle('rest-timer-done', s<=0);
+  // Mientras corre, el botón flotante muestra el tiempo (así no hace falta abrir el panel, que tapa las series).
+  const fab = document.getElementById('rest-timer-fab');
+  if(fab) { fab.classList.toggle('rt-run', !!S._restTimerRunning); fab.dataset.t = el.textContent; }
 }
 window.updateRestTimerDisplay = updateRestTimerDisplay;
 
@@ -19736,6 +19894,7 @@ function toggleRestTimerRun() {
       }
     }, 1000);
   }
+  updateRestTimerDisplay();
 }
 window.toggleRestTimerRun = toggleRestTimerRun;
 
