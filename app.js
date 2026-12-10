@@ -3,6 +3,9 @@ import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, si
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, orderBy, serverTimestamp, arrayUnion, FieldPath }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+// Dibujo del mapa de molestias (aparte por tamaño). Si se cambia body-art.js, subir el ?v=
+// (el service worker guarda para siempre lo que lleva ?v=).
+import { BODY_ART, BODY_DETAIL } from "./body-art.js?v=1";
 
 // ── FECHAS EN HORARIO LOCAL, NUNCA UTC ────────────────────────────
 // .toISOString() siempre da la fecha en UTC. Para Argentina (UTC-3), entre
@@ -679,118 +682,101 @@ function getWellnessState(pct) {
 }
 window.getWellnessState=getWellnessState;
 
-// BODY_ZONES: mapa de molestias con la forma de cada músculo (frente y espalda).
-// Cada zona tiene una o más formas (s): {d} = path, {r:[x,y,w,h,rx]} = rect,
-// {e:[cx,cy,rx,ry]} = elipse; m:true = la misma forma espejada al otro lado
-// (x → 200-x). Coordenadas en un cuerpo de 200 de ancho.
-// Lados: los ids conservan el lado del ATLETA (por eso las molestias ya
-// cargadas siguen apuntando al mismo lugar). De frente, su derecha queda a la
-// izquierda de la pantalla; de espalda, su izquierda queda a la izquierda.
-// Los ids viejos se mantienen; los nuevos (aductor, oblicuo, dorsal, muñeca y
-// mano de espalda) se suman.
-const BZ = {
-  delt:  'M69 61Q55 63 52 79Q51 91 55 99Q60 92 63 86Q66 73 76 65Z',
-  pec:   'M76 65Q88 62 99 66L99 93Q90 98 80 94Q70 90 66 80Q66 72 76 65Z',
-  arm:   'M55 101Q51 116 53 131Q57 134 61 131Q65 115 64 92Q60 96 55 101Z',
-  fore:  'M53 135Q46 152 43 170Q47 172 51 171Q57 154 62 136Q58 138 53 135Z',
-  hand:  'M42 180Q37 193 40 205Q45 209 49 205Q52 193 51.5 180ZM41.5 184Q37 189 38.5 196L40.5 195.5Q40 190 43 186.5Z',
-  stern: 'M91 44Q95 52 99 62L96 63Q90 54 88 46Z',
-  trapF: 'M89 49Q81 57 69 61Q80 64 90 61Q94 58 95 56Z',
-  obl:   'M79 97Q74 118 79 142Q83 150 88 156V98Q84 96 79 97Z',
-  pelv:  'M89.5 140H99V162Q93 159 90.5 150Z',
-  quad:  'M77 160Q70 185 73 214Q76 228 84 234Q89 232 90 226Q91 200 89.5 178Q87 163 81 157Z',
-  add:   'M89.5 163Q97 165 99.5 169V188Q96 204 91 218Q91.5 198 89.5 178Z',
-  tib:   'M78 252Q74 276 79 306Q82 309 85 306Q86 278 85 252Q81 250 78 252Z',
-  calfF: 'M86 253Q95 266 93 290Q90 302 86 306Q88 280 86 253Z',
-  foot:  'M77 321Q71 333 79 338H93Q95 330 89 321Z',
-  upB:   'M77 66Q71 77 73 90H89V72Q84 68 77 66Z',
-  lat:   'M73 92Q70 108 78 126Q84 132 89 130L88.5 92Z',
-  lumb:  'M90.5 116L99 120V150H90.5Q89 134 90.5 116Z',
-  glut:  'M75 152Q70 170 80 182Q91 186 99 178V152Q88 148 75 152Z',
-  ham:   'M75 186Q71 210 77 234Q84 238 90 236Q95 212 95 188Q86 190 75 186Z',
-  gasL:  'M77 252Q70 270 77 290Q82 296 86 292Q88 270 86 252Q81 249 77 252Z',
-  gasM:  'M87 252Q95 268 92 288Q89 294 86.5 292Q88 270 87 252Z',
-  achil: 'M79 294Q80 306 82 314H88Q90 304 91 294Q85 298 79 294Z',
-};
-const BZ_ELBOW = [57.5,133,4.5,3.4], BZ_WRIST = [42.5,173,9.5,5,2.5];
-// Una zona por lado: `m` dice si la forma de ese lado va espejada.
-const bzPair = (idA, labelA, idB, labelB, shapes, mirrorB) => [
-  {id:idA, label:labelA, s:shapes.map(s=>({...s, m:!!s.m !== !!(!mirrorB)}))},
-  {id:idB, label:labelB, s:shapes.map(s=>({...s, m:!!s.m !==  !!mirrorB}))},
-];
-// De frente: derecha del atleta sin espejar (izquierda de la pantalla), izquierda espejada.
-const bzFront = (base, labelD, labelI, shapes) => bzPair(base+'_der', labelD, base+'_izq', labelI, shapes, true);
-// De espalda: izquierda del atleta sin espejar, derecha espejada.
-const bzBack = (idI, labelI, idD, labelD, shapes) => bzPair(idI, labelI, idD, labelD, shapes, true);
+// BODY_ZONES: zonas del mapa de molestias (frente y espalda). Los ids guardan el lado
+// del ATLETA y no cambian nunca: las molestias ya cargadas apuntan a ellos.
+// El dibujo de cada zona está en body-art.js (BODY_ART).
+const bzZones = s => s.trim().split('\n').map(l => { const [id, label] = l.split('='); return {id: id.trim(), label: label.trim()}; });
 const BODY_ZONES = {
-  front: [
-    {id:'cabeza',  label:'Cabeza', s:[{e:[100,24,14,18]}]},
-    {id:'cuello',  label:'Cuello', s:[{d:'M92 38H108L109 60Q100 64 91 60Z'},{d:BZ.stern},{d:BZ.stern,m:true},{d:BZ.trapF},{d:BZ.trapF,m:true}]},
-    ...bzFront('hombro','Hombro der.','Hombro izq.',[{d:BZ.delt}]),
-    {id:'pecho',   label:'Pectorales', s:[{d:BZ.pec},{d:BZ.pec,m:true}]},
-    ...bzFront('brazo','Bíceps der.','Bíceps izq.',[{d:BZ.arm}]),
-    ...bzFront('antebrazo','Antebrazo der.','Antebrazo izq.',[{d:BZ.fore}]),
-    ...bzFront('codo','Codo der.','Codo izq.',[{e:BZ_ELBOW}]),
-    ...bzFront('muneca','Muñeca der.','Muñeca izq.',[{r:BZ_WRIST}]),
-    ...bzFront('mano','Mano der.','Mano izq.',[{d:BZ.hand}]),
-    {id:'abdomen', label:'Abdominales', s:[[97,12],[111,12],[125,13]].flatMap(([y,h])=>[{r:[89.5,y,9.5,h,2.5]},{r:[89.5,y,9.5,h,2.5],m:true}])},
-    ...bzFront('oblicuo','Oblicuo der.','Oblicuo izq.',[{d:BZ.obl}]),
-    {id:'cadera',  label:'Cadera / pelvis', s:[{d:BZ.pelv},{d:BZ.pelv,m:true}]},
-    {id:'cuad_der', label:'Cuádriceps der.', s:[{d:BZ.quad}]},
-    {id:'cuad_izq', label:'Cuádriceps izq.', s:[{d:BZ.quad,m:true}]},
-    ...bzFront('aductor','Aductor der.','Aductor izq.',[{d:BZ.add}]),
-    ...bzFront('rodilla','Rodilla der.','Rodilla izq.',[{e:[85,241,7.5,8]}]),
-    ...bzFront('tibia','Tibial / pantorrilla der.','Tibial / pantorrilla izq.',[{d:BZ.tib},{d:BZ.calfF}]),
-    ...bzFront('tobillo','Tobillo der.','Tobillo izq.',[{e:[84,314,5,5]}]),
-    ...bzFront('pie','Pie der.','Pie izq.',[{d:BZ.foot}]),
-  ],
-  back: [
-    {id:'cabeza_b', label:'Cabeza (post.)', s:[{e:[100,24,14,18]}]},
-    {id:'cuello_b', label:'Cuello (post.)', s:[{d:'M92 38H108L109 56Q100 58 91 56Z'}]},
-    {id:'trapecio', label:'Trapecio', s:[{d:'M100 44L91 52Q80 58 68 62Q82 66 90 72L100 116L110 72Q118 66 132 62Q120 58 109 52Z'}]},
-    ...bzBack('hombro_izq_b','Hombro izq. (post.)','hombro_der_b','Hombro der. (post.)',[{d:BZ.delt}]),
-    {id:'espalda_alta', label:'Espalda alta', s:[{d:BZ.upB},{d:BZ.upB,m:true}]},
-    ...bzBack('dorsal_izq','Dorsal izq.','dorsal_der','Dorsal der.',[{d:BZ.lat}]),
-    ...bzBack('brazo_izq_b','Tríceps izq.','brazo_der_b','Tríceps der.',[{d:BZ.arm}]),
-    ...bzBack('antebrazo_izq_b','Antebrazo izq. (post.)','antebrazo_der_b','Antebrazo der. (post.)',[{d:BZ.fore}]),
-    ...bzBack('codo_izq_b','Codo izq. (post.)','codo_der_b','Codo der. (post.)',[{e:BZ_ELBOW}]),
-    ...bzBack('muneca_izq_b','Muñeca izq. (post.)','muneca_der_b','Muñeca der. (post.)',[{r:BZ_WRIST}]),
-    ...bzBack('mano_izq_b','Mano izq. (dorso)','mano_der_b','Mano der. (dorso)',[{d:BZ.hand}]),
-    {id:'espalda_baja', label:'Espalda baja / Lumbares', s:[{d:BZ.lumb},{d:BZ.lumb,m:true}]},
-    ...bzBack('gluteo_izq','Glúteo izq.','gluteo_der','Glúteo der.',[{d:BZ.glut}]),
-    ...bzBack('isq_izq','Isquiotibial izq.','isq_der','Isquiotibial der.',[{d:BZ.ham}]),
-    ...bzBack('rodilla_izq_b','Rodilla izq. (post.)','rodilla_der_b','Rodilla der. (post.)',[{e:[85,243,7,5.5]}]),
-    ...bzBack('gemelo_izq','Gemelo izq.','gemelo_der','Gemelo der.',[{d:BZ.gasL},{d:BZ.gasM}]),
-    ...bzBack('tobillo_izq_b','Tobillo / Aquiles izq.','tobillo_der_b','Tobillo / Aquiles der.',[{d:BZ.achil}]),
-    ...bzBack('pie_izq_b','Talón izq.','pie_der_b','Talón der.',[{e:[85,322,7,6]}]),
-  ]
+  front: bzZones(`
+    cabeza = Cabeza
+    cuello = Cuello
+    hombro_der = Hombro der.
+    hombro_izq = Hombro izq.
+    pecho = Pectorales
+    brazo_der = Bíceps der.
+    brazo_izq = Bíceps izq.
+    antebrazo_der = Antebrazo der.
+    antebrazo_izq = Antebrazo izq.
+    codo_der = Codo der.
+    codo_izq = Codo izq.
+    muneca_der = Muñeca der.
+    muneca_izq = Muñeca izq.
+    mano_der = Mano der.
+    mano_izq = Mano izq.
+    abdomen = Abdominales
+    oblicuo_der = Oblicuo der.
+    oblicuo_izq = Oblicuo izq.
+    cadera = Cadera / pelvis
+    cuad_der = Cuádriceps der.
+    cuad_izq = Cuádriceps izq.
+    aductor_der = Aductor der.
+    aductor_izq = Aductor izq.
+    rodilla_der = Rodilla der.
+    rodilla_izq = Rodilla izq.
+    tibia_der = Tibial / pantorrilla der.
+    tibia_izq = Tibial / pantorrilla izq.
+    tobillo_der = Tobillo der.
+    tobillo_izq = Tobillo izq.
+    pie_der = Pie der.
+    pie_izq = Pie izq.`),
+  back: bzZones(`
+    cabeza_b = Cabeza (post.)
+    cuello_b = Cuello (post.)
+    trapecio = Trapecio
+    hombro_izq_b = Hombro izq. (post.)
+    hombro_der_b = Hombro der. (post.)
+    espalda_alta = Espalda alta
+    dorsal_izq = Dorsal izq.
+    dorsal_der = Dorsal der.
+    brazo_izq_b = Tríceps izq.
+    brazo_der_b = Tríceps der.
+    antebrazo_izq_b = Antebrazo izq. (post.)
+    antebrazo_der_b = Antebrazo der. (post.)
+    codo_izq_b = Codo izq. (post.)
+    codo_der_b = Codo der. (post.)
+    muneca_izq_b = Muñeca izq. (post.)
+    muneca_der_b = Muñeca der. (post.)
+    mano_izq_b = Mano izq. (dorso)
+    mano_der_b = Mano der. (dorso)
+    espalda_baja = Espalda baja / Lumbares
+    gluteo_izq = Glúteo izq.
+    gluteo_der = Glúteo der.
+    isq_izq = Isquiotibial izq.
+    isq_der = Isquiotibial der.
+    rodilla_izq_b = Rodilla izq. (post.)
+    rodilla_der_b = Rodilla der. (post.)
+    gemelo_izq = Gemelo izq.
+    gemelo_der = Gemelo der.
+    tobillo_izq_b = Tobillo / Aquiles izq.
+    tobillo_der_b = Tobillo / Aquiles der.
+    pie_izq_b = Talón izq.
+    pie_der_b = Talón der.`),
 };
-// Líneas de detalle (no se tocan): porciones del cuádriceps y del isquiotibial.
-const BODY_DETAIL = {
-  front: ['M80 163Q77 196 83 231','M89 204Q92 220 86 232'],
-  back:  ['M84 188Q83 212 84 236'],
-};
-// Las formas de una zona, listas para meter en un <svg>.
-function bodyZoneShapesSvg(z) {
-  return z.s.map(sh=>{
-    const t = sh.m ? ' transform="translate(200 0) scale(-1 1)"' : '';
-    if(sh.e) return `<ellipse cx="${sh.e[0]}" cy="${sh.e[1]}" rx="${sh.e[2]}" ry="${sh.e[3]}"${t}/>`;
-    if(sh.r) return `<rect x="${sh.r[0]}" y="${sh.r[1]}" width="${sh.r[2]}" height="${sh.r[3]}" rx="${sh.r[4]}"${t}/>`;
-    return `<path d="${sh.d}"${t}/>`;
-  }).join('');
-}
+const BZ_BY_ID = Object.fromEntries([...BODY_ZONES.front, ...BODY_ZONES.back].map(z => [z.id, z]));
 // Mapa completo de un lado (frente/espalda). clsOf(z) = clases de la zona;
 // clickFn = nombre de la función global que recibe el id de la zona.
+// Capas: contorno y base (tapan las rendijas entre músculos), zonas tocables, fibras, dedos.
+// El tríceps de frente usa la misma zona que el de espalda.
+// Cada mapa lleva ids propios (u): si uno queda oculto, los demás no pierden el relleno.
+let bzSeq = 0;
 function bodyMapSvg(side, clsOf, clickFn, maxH) {
-  const zones = BODY_ZONES[side] || [];
-  const zonesSvg = zones.map(z=>`<g class="${clsOf(z)}" onclick="${clickFn}('${z.id}')"><title>${z.label}</title>${bodyZoneShapesSvg(z)}</g>`).join('');
-  const fibers = `<g class="bz-fib" fill="url(#bzFib)">${zones.map(bodyZoneShapesSvg).join('')}</g>`;
-  const det = (BODY_DETAIL[side]||[]).map(d=>`<path d="${d}"/><path d="${d}" transform="translate(200 0) scale(-1 1)"/>`).join('');
-  const sides = side==='front' ? ['DER','IZQ'] : ['IZQ','DER'];
-  return `<svg class="bz-svg" viewBox="32 2 136 350" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:${maxH||340}px">
-    <defs><pattern id="bzFib" width="3.2" height="3.2" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 .6H3.2" stroke-width=".7" style="stroke:var(--bz-fib)"/></pattern></defs>
-    ${zonesSvg}${fibers}<g class="bz-det" fill="none">${det}</g>
-    <g class="bz-side"><text x="62" y="350">${sides[0]}</text><text x="138" y="350">${sides[1]}</text></g>
+  const art = BODY_ART[side] || [];
+  const u = ++bzSeq;
+  const paths = ds => ds.map(d => `<path d="${d}"/>`).join('');
+  const ids = [...new Set(art.map(a => a.id))];
+  const zonesSvg = ids.map(id => { const z = BZ_BY_ID[id]; return `<g class="${clsOf(z)}" fill="url(#bzGr${u})" onclick="${clickFn}('${id}')"><title>${z.label}</title>${paths(art.filter(a => a.id === id).flatMap(a => a.d))}</g>`; }).join('');
+  const pid = f => `bzF${u}_${String(f).replace('-', 'm')}`;
+  const withFib = art.filter(a => a.f != null);
+  const pats = [...new Set(withFib.map(a => a.f))].map(f => `<pattern id="${pid(f)}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(${f})"><path d="M0 1H9" stroke-width="1.9" style="stroke:var(--bz-fib)"/></pattern>`).join('');
+  const fibers = withFib.map(a => `<g fill="url(#${pid(a.f)})">${paths(a.d)}</g>`).join('');
+  const all = paths(art.flatMap(a => a.d));
+  const [x0, xs] = side === 'front' ? [60, [290, 437]] : [784, [1078, 1225]];
+  const sides = side === 'front' ? ['DER', 'IZQ'] : ['IZQ', 'DER'];
+  return `<svg class="bz-svg" viewBox="${x0} 40 604 1400" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-height:${maxH||340}px">
+    <defs><linearGradient id="bzGr${u}" x1="0" y1="0" x2=".6" y2="1"><stop offset="0" style="stop-color:var(--bz-g1)"/><stop offset="1" style="stop-color:var(--bz-g2)"/></linearGradient>${pats}</defs>
+    <g class="bz-out">${all}</g><g class="bz-base">${all}</g>
+    ${zonesSvg}<g class="bz-fib">${fibers}</g><g class="bz-det" fill="none">${paths(BODY_DETAIL[side] || [])}</g>
+    <g class="bz-side"><text x="${xs[0]}" y="1420">${sides[0]}</text><text x="${xs[1]}" y="1420">${sides[1]}</text></g>
   </svg>`;
 }
 const bodyZoneSevCls = i => (i && i.pain>0) ? (i.severity==='grave'?' sel-high':i.severity==='moderada'?' sel-med':' sel-low') : '';
@@ -2895,8 +2881,27 @@ function confirmLeaveUnsaved(go) {
   if(!hasUnsavedNavChanges()) { go(); return; }
   showConfirmModal({title:'Cambios sin guardar', message:'Si salís ahora, se pierde lo que cambiaste.', confirmLabel:'Salir sin guardar', danger:true, onConfirm:go});
 }
-function navMenu(v) { confirmLeaveUnsaved(()=>switchView(v)); }
+// Secciones del profe que en el celular van dentro de "Más"
+const NAV_MORE = ['library','compare','admin'];
+function navMenu(v) {
+  if(v==='more') return openMoreMenu();
+  closeMoreMenu();
+  confirmLeaveUnsaved(()=>{
+    if(v==='routines') { switchView('admin'); adminGoRoutines(); renderBottomBar(); }
+    else if(v==='compare') { resetAdminNavState(); S._compareFromNav = true; adminGoCompare(); }
+    else switchView(v);
+  });
+}
 window.navMenu = navMenu;
+let _moreTabs = []; // lo llena renderBottomBar: las secciones del profe que no entran en la barra del celular
+function openMoreMenu() {
+  let o = document.getElementById('more-overlay');
+  if(!o) { o = document.createElement('div'); o.id = 'more-overlay'; o.className = 'lib-overlay'; o.onclick = e=>{ if(e.target===o) closeMoreMenu(); }; document.body.appendChild(o); }
+  o.innerHTML = `<div class="lib-sheet more-sheet">${_moreTabs.map(t=>`<button class="more-item${activeNavTab()===t.id?' active':''}" onclick="navMenu('${t.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${t.svg}</svg>${t.label}</button>`).join('')}</div>`;
+  requestAnimationFrame(()=>o.classList.add('open'));
+}
+function closeMoreMenu() { document.getElementById('more-overlay')?.classList.remove('open'); }
+window.openMoreMenu = openMoreMenu; window.closeMoreMenu = closeMoreMenu;
 
 function goHome() { navMenu('dashboard'); }
 window.goHome=goHome;
@@ -2908,8 +2913,12 @@ function activeNavTab() {
   const ctx = S._athleteDetailReturnCtx;
   if(S._inAthleteDetail && ctx && ctx.currentView) return ctx.currentView;
   if(S.currentView==='admin' && (S.adminView==='trained_today' || S.adminView==='reminders')) return 'dashboard';
+  if(S.currentView==='admin' && (S.adminView==='routines' || S.adminView==='routine_edit')) return 'routines';
+  if(S.currentView==='admin' && S.adminView==='compare_athletes') return 'compare';
+  if(S.currentView==='admin' && S.adminView==='athletes') return 'atletas';
   return S.currentView;
 }
+window.activeNavTab = activeNavTab;
 
 // navTo: unified navigation — always keeps UI consistent
 function navTo(viewOrFn) {
@@ -3049,7 +3058,10 @@ function renderBottomBar() {
     {id:'dashboard',label:'Inicio',   section:null, svg:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'},
     {id:'teams',    label:'Equipos',     section:null, svg:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'},
     {id:'atletas',  label:'Atletas',     section:null, svg:'<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>'},
-    {id:'admin',    label:'Panel Admin', section:null, svg:'<circle cx="12" cy="8" r="4"/><path d="M17 21v-2a4 4 0 0 0-4-4h-2a4 4 0 0 0-4 4v2"/><path d="M22 21v-1a3 3 0 0 0-2-2.83"/>'},
+    {id:'routines', label:'Rutinas',     section:null, svg:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'},
+    {id:'library',  label:'Ejercicios',  section:null, svg:'<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>'},
+    {id:'compare',  label:'Comparar atletas', section:null, svg:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'},
+    {id:'admin',    label:'Panel admin', section:null, svg:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'},
   ] : [
     {id:'dashboard',label:'Inicio',      section:null, svg:'<path d="M3 9l9-7 9 7"/><path d="M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10"/>'},
     {id:'session',  label:'Mi Rutina',   section:null, svg:'<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/>'},
@@ -3061,11 +3073,13 @@ function renderBottomBar() {
     // Estadísticas no va en la barra: se entra desde Inicio → "Control de carga" (pedido del usuario).
   ];
 
-  // Mobile bottom bar
+  // Mobile bottom bar: el profe tiene 7 secciones; entran 4 y el resto va en "Más"
   const bb = document.getElementById('bottombar');
+  if(S.isAdmin) _moreTabs = tabs.slice(4);
+  const bbTabs = S.isAdmin ? [...tabs.slice(0,4),{id:'more', label:'Más', svg:'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'}] : tabs;
   if(bb) {
-    bb.innerHTML = tabs.map(t=>`
-      <button class="bb-btn ${activeNavTab()===t.id?'active':''}" id="bb-${t.id}" onclick="navMenu('${t.id}')">
+    bb.innerHTML = bbTabs.map(t=>`
+      <button class="bb-btn ${activeNavTab()===t.id||(t.id==='more'&&NAV_MORE.includes(activeNavTab()))?'active':''}" id="bb-${t.id}" onclick="navMenu('${t.id}')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${t.svg}</svg>
         ${t.label}
       </button>`).join('');
@@ -3088,6 +3102,9 @@ function renderBottomBar() {
     });
     sn.innerHTML = navHtml;
   }
+  // "Ocultar nombres" abajo en la barra (solo el profe)
+  const sh = document.getElementById('sb-hide');
+  if(sh) sh.innerHTML = S.isAdmin ? `<div class="notif-bell-btn" id="sb-hide-btn" onclick="toggleHideNames()" style="cursor:pointer;padding:8px;margin-bottom:4px;display:flex;align-items:center;gap:8px">${hideNamesBtnInner(true)}</div>` : '';
 
   // Desktop week widget
   const dw = document.getElementById('desktop-week');
@@ -11049,6 +11066,36 @@ async function setAthleteBasic(uid, field, value) {
   } catch(e) { showToast('Error al guardar'); }
 }
 window.setAthleteBasic = setAthleteBasic;
+
+// Teléfono del atleta (para abrir WhatsApp directo). Se guarda internacional: "+5492215551234".
+// Sin "+": un número argentino de 10 cifras (característica + número) recibe +54 9; se sacan el 0 y el 15 de adelante.
+function normPhone(v) {
+  const s = String(v||'').trim(); if(!s) return '';
+  let d = s.replace(/\D/g,'');
+  if(s.startsWith('+')) return d.length>=8 && d.length<=15 ? '+'+d : null;
+  if(d.startsWith('00')) return d.length>=10 ? '+'+d.slice(2) : null;
+  if(d.startsWith('54')) { d = d.slice(2); if(d.startsWith('9')) d = d.slice(1); }
+  d = d.replace(/^0/,'');
+  if(d.length===12 && /^\d{2,4}15/.test(d)) { const m = d.match(/^(\d{2,4})15(\d+)$/); if(m && (m[1]+m[2]).length===10) d = m[1]+m[2]; }
+  return d.length===10 ? '+549'+d : null;
+}
+// shortcut: agrupa 11-xxxx-xxxx o 3-3-4 (no conoce las características de 4 cifras); solo afecta cómo se ve.
+function phoneShow(p) { if(!p) return ''; const m = /^\+549(\d{10})$/.exec(p); if(!m) return p; const d = m[1]; return '+54 9 ' + (d.startsWith('11') ? `11 ${d.slice(2,6)} ${d.slice(6)}` : `${d.slice(0,3)} ${d.slice(3,6)} ${d.slice(6)}`); }
+function waUrl(p, text) { return p ? 'https://wa.me/'+String(p).replace(/\D/g,'')+(text?'?text='+encodeURIComponent(text):'') : ''; }
+window.normPhone = normPhone; window.phoneShow = phoneShow; window.waUrl = waUrl;
+async function setAthletePhone(uid, value) {
+  const v = normPhone(value);
+  if(v===null) { showToast('Revisá el número: tiene que tener la característica (ej. 221 555 1234)'); return; }
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid);
+  if(a && (a.phone||'')===v) return;
+  try {
+    await setDoc(doc(db,'users',uid), {phone:v}, {merge:true});
+    [a, (S.dashAthletes||[]).find(x=>x.uid===uid), S.atletaView?.uid===uid?S.atletaView:null, S.viewingAthlete?.uid===uid?S.viewingAthlete.userData:null].forEach(o=>{ if(o) o.phone = v; });
+    showToast('✓ Guardado');
+    renderMain();
+  } catch(e) { showToast('Error al guardar'); }
+}
+window.setAthletePhone = setAthletePhone;
 window.BODY_ZONES = BODY_ZONES;
 
 // ── ATLETAS (individuales, sin equipo) ─────────────────────────
@@ -11899,6 +11946,7 @@ function renderPerfilTab(a) {
       <div class="pf-f pf-wide"><span>Físico</span><div class="pf-row">
         ${[['age','Edad','años'],['height','Altura','cm'],['weight','Peso','kg']].map(([k,l,u])=>`<label class="basic-f"><span>${l}</span><input id="basic-${k}-${uid}" type="text" inputmode="decimal" value="${a[k]??''}" placeholder="—" onblur="setAthleteBasic('${uid}','${k}',this.value)" onkeydown="if(event.key==='Enter')this.blur()"><i>${u}</i></label>`).join('')}
       </div></div>
+      <label class="pf-f"><span>Teléfono (WhatsApp)</span><input class="pf-inp" id="edit-phone-${uid}" type="tel" inputmode="tel" value="${escHtml(phoneShow(a.phone))}" placeholder="221 555 1234" onblur="setAthletePhone('${uid}',this.value)" onkeydown="if(event.key==='Enter')this.blur()"></label>
       <label class="pf-f"><span>Posición</span>
         ${(()=>{
           const posOpts=getPositionOptionsForSport(myTeam?.sport);
@@ -12952,6 +13000,10 @@ function renderSettings() {
       <div class="settings-lbl">Peso (kg)</div>
       <input class="abtn" type="number" style="text-align:right;width:80px" value="${u.weight||''}" onblur="saveMyProfileField('weight',this.value)" onkeydown="if(event.key==='Enter')this.blur()">
     </div>
+    <div class="settings-item">
+      <div class="settings-lbl">Teléfono</div>
+      <input class="abtn" id="my-phone" type="tel" inputmode="tel" autocomplete="tel" style="text-align:right;flex:1;max-width:200px" value="${escHtml(phoneShow(u.phone))}" placeholder="221 555 1234" onblur="saveMyProfileField('phone',this.value)" onkeydown="if(event.key==='Enter')this.blur()">
+    </div>
     ${(()=>{
       if(u.athleteType!=='team') return '';
       const myTeam = getAthleteTeam(u);
@@ -13122,7 +13174,8 @@ window.saveOneRM = saveOneRM;
 async function saveMyProfileField(field, value) {
   if(field==='name' && !value.trim()) { showToast('El nombre no puede quedar vacío'); renderMain(); return; }
   const numeric = ['age','height','weight'].includes(field);
-  const val = numeric ? (value===''?'':+value) : value.trim();
+  if(field==='phone' && value.trim() && !normPhone(value)) { showToast('Revisá el número: tiene que tener la característica (ej. 221 555 1234)'); return; }
+  const val = numeric ? (value===''?'':+value) : field==='phone' ? normPhone(value) : value.trim();
   if(!S.userData) S.userData={};
   S.userData[field]=val;
   try {
@@ -13774,20 +13827,14 @@ function renderAdmin() {
 }
 
 function renderAdminMain() {
-  const nR = getTemplateRoutines().length, nA = (S.adminAthletes||[]).length;
+  // Atletas, Rutinas, Ejercicios, Equipos y Comparar están en la barra; acá queda lo del espacio.
   const ic = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const tile = (onclick, d, t, sub, cls) => `<button class="ap-tile${cls?' '+cls:''}" onclick="${onclick}"><span class="ap-ic">${ic(d)}</span><b>${t}</b>${sub?`<small>${sub}</small>`:''}</button>`;
   return `<div class="page-header"><div class="page-title">Panel admin</div></div>
   <div class="ap-grid">
-    ${tile('adminGoAthletes()', '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/>', 'Atletas', nA ? nA+' atleta'+(nA!==1?'s':'') : 'Ver todos')}
-    ${tile('adminGoCompare()', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', 'Comparar atletas', 'De 2 a 6')}
-    ${tile('adminGoRoutines()', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>', 'Rutinas', nR+' rutina'+(nR!==1?'s':'')+' creada'+(nR!==1?'s':''))}
-    ${tile("switchView('teams')", '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M2 20c0-3 3-5 6-5M22 20c0-3-3-5-6-5"/>', 'Equipos', S.teams.length+' equipo'+(S.teams.length!==1?'s':''))}
-    ${tile("switchView('library')", '<path d="M4 6h16M4 12h16M4 18h10"/>', 'Biblioteca de ejercicios', S.library.length+' ejercicios')}
     ${tile('adminGoBranding()', '<rect x="3" y="4" width="18" height="10" rx="2"/><circle cx="8" cy="15" r="3"/><path d="M13 18h8"/>', 'Tu portada', (S.branding?.coverUrl||S.branding?.photoUrl) ? 'Lo que ven tus atletas' : 'Portada y foto para tus atletas')}
     ${tile('adminGoCoaches()', '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .6 3.5 2.9 3.5 6"/>', isFounder() ? 'Entrenadores' : 'Tu staff', isFounder() ? 'Invitá entrenadores y ayudantes' : 'Ayudantes de tu espacio')}
     ${tile('downloadFullBackup()', '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>', 'Descargar copia de todo', S._lastBackup ? 'Última: '+S._lastBackup : 'Guardala en tu compu o en Drive')}
-    ${tile('signOut()', '<path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/>', 'Cerrar sesión', '', 'ap-out')}
   </div>`;
 }
 
@@ -13950,7 +13997,8 @@ const CMP_JUMPS = ['cmj','sj','abalakov','saltoH','saltoAprox','dropJump'];
 
 async function adminGoCompare(scope) {
   // Volver lleva a donde se estaba (Atletas, un equipo o Panel Admin).
-  S._compareReturn = {currentView:S.currentView, adminView:S.adminView, teamId:S.teamView?.id||null, teamSubview:S.teamSubview||null};
+  S._compareReturn = {currentView:S.currentView, adminView:S.adminView, teamId:S.teamView?.id||null, teamSubview:S.teamSubview||null, nav:!!S._compareFromNav};
+  S._compareFromNav = false; // desde la barra es una sección más: sin "‹"
   if(typeof scope==='string') S.compareScope = scope;
   S.adminView='compare_athletes';
   S.currentView='admin';
@@ -14176,7 +14224,7 @@ function renderCompareAthletes() {
 
   let html = `<div class="ca-top">
     <div class="team-detail-header" style="margin-bottom:0">
-      <button class="back-btn" onclick="compareGoBack()">‹</button>
+      ${S._compareReturn?.nav ? '' : '<button class="back-btn" onclick="compareGoBack()">‹</button>'}
       <div class="team-detail-title">Comparar atletas</div>
     </div>
     <div class="ca-seg">
@@ -15162,7 +15210,6 @@ function renderRoutineChainNode(r, startWeek, childrenOf, depth, visited) {
 
 function renderAdminRoutines() {
   let html=`<div class="team-detail-header">
-    <button class="back-btn" data-back="admin-main">‹</button>
     <div class="team-detail-title">Rutinas</div>
     <button class="abtn abtn-p" onclick="createRoutine()">+ Nueva</button>
   </div>`;
@@ -18341,7 +18388,10 @@ function renderDashboard() {
       <div class="page-title">Inicio</div>
       <div class="page-subtitle" id="dash-sub">${capFirst(new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'}))}</div>
     </div>
-    <button class="abtn dash-refresh" onclick="loadDashboard()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>Actualizar</button>
+    <div class="dash-head-btns">
+      <button class="abtn dash-refresh" id="dash-hide" onclick="toggleHideNames()">${hideNamesBtnInner()}</button>
+      <button class="abtn dash-refresh" onclick="loadDashboard()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>Actualizar</button>
+    </div>
   </div>
   <div id="dashboard-content">${skelHtml('dash')}</div>`;
 }
@@ -18595,12 +18645,17 @@ function getAthleteRowData(a) {
 window.getAthleteRowData = getAthleteRowData;
 
 // Actividad de hoy y de ayer + alertas, como chips (fila del Dashboard y ficha del Plantel).
-function athleteActivityChips(d) {
+function athleteActivityChips(d, compact) {
   const esc = t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const rpeCls = r=> r>=7 ? 'ar-hi' : r>=5 ? 'ar-mid' : 'ar-lo';
   // Etiqueta de actividad neutra: solo el RPE lleva color, así el rojo queda
   // reservado para las alertas de verdad (lesión, ACWR, caída de wellness).
   const chip = (c, muted)=>`<span class="ar-ch ar-act${muted?' ar-muted':''}">${c.svg||ATH_ICONS[c.ic]}${muted?'Ayer · ':''}${esc(c.txt)}${c.rpe?`<b class="${rpeCls(+c.rpe)}">RPE ${esc(c.rpe)}</b>`:''}${c.mins?`<i>${esc(c.mins)} min</i>`:''}</span>`;
+  // Compacta (lista del Inicio): una sola actividad + "+n"; las alertas ya las dice el Estado.
+  if(compact) {
+    const acts = [...d.todayChips.map(c=>[c,false]), ...d.yesterdayChips.map(c=>[c,true])];
+    return acts.length ? chip(...acts[0]) + (acts.length>1 ? `<span class="ar-ch ar-more" title="${esc(acts.slice(1).map(([c])=>c.txt).join(', '))}">+${acts.length-1}</span>` : '') : '';
+  }
   return d.todayChips.map(c=>chip(c,false)).join('') + d.yesterdayChips.map(c=>chip(c,true)).join('')
     + d.alerts.map(x=>`<span class="ar-ch ar-al">${ATH_ICONS[x.kind==='inj'?'inj':'warn']}${esc(x.txt)}</span>`).join('');
 }
@@ -18623,7 +18678,7 @@ function athleteRowHtml(a, o) {
     const delta = d.prev ? d.last.v-d.prev.v : null;
     pct = `<div class="ar-pc"><b style="color:${getWellnessState(d.last.v).color}">${d.last.v}%</b>${delta?`<small style="color:${delta>0?'var(--green)':'var(--red)'}">${delta>0?'▲ +':'▼ −'}${Math.abs(delta)}</small>`:''}</div>`;
   }
-  let chips = athleteActivityChips(d);
+  let chips = athleteActivityChips(d, !!o.status);
   if(d.noWellnessToday) chips += `<span class="ar-ch ar-none">${ATH_ICONS.clock}Sin wellness hoy</span>`;
   if(!chips) chips = '<span class="ar-ch ar-none">Sin actividad hoy</span>';
   // Con o.status (Dashboard): suma ACWR, UA de la semana y el estado del atleta.
@@ -18639,8 +18694,8 @@ function athleteRowHtml(a, o) {
   }
   const rowCls = (o.status?' ar-full':'') + (o.status&&o.extra?' ar-x':'') + (d.critical?' ar-crit':(o.status&&o.status.tier===1?' ar-warn':''));
   return `<div class="ar-row${rowCls}" ${o.onclick?`onclick="${o.onclick}"`:''}>
-    <div class="ar-av">${avatarHtml(a.name||a.email, a.color, 38, a.photoUrl)}</div>
-    <div class="ar-who"><div class="ar-nm">${esc(a.name||a.email)}</div><div class="ar-sb">${esc(sub)}</div></div>
+    <div class="ar-av">${avatarHtml(a.name||a.email, a.color, 38, o.status&&S.hideNames?null:a.photoUrl)}</div>
+    <div class="ar-who"><div class="ar-nm">${esc(o.status?dashName(a):(a.name||a.email))}</div><div class="ar-sb">${esc(sub)}</div></div>
     <div class="ar-viz"><div class="ar-bars">${bars}</div>${pct}</div>
     ${load}
     <div class="ar-chips">${chips}</div>
@@ -18688,14 +18743,15 @@ function renderDashboardContent() {
 
   // ── Atención requerida: un renglón por atleta con todo lo que lo marca ──
   const attMap = new Map();
-  const add = (a, kind, txt, rank)=>{ if(!attMap.has(a.uid)) attMap.set(a.uid,{a, items:[], rank:9}); const o=attMap.get(a.uid); o.items.push({kind,txt}); o.rank=Math.min(o.rank, rank); };
+  const add = (a, kind, txt, rank, extra)=>{ if(!attMap.has(a.uid)) attMap.set(a.uid,{a, items:[], rank:9}); const o=attMap.get(a.uid); o.items.push({kind,txt,rank,...extra}); o.rank=Math.min(o.rank, rank); };
   const allZones = [...BODY_ZONES.front, ...BODY_ZONES.back];
   athletes.forEach(a=>{
     const p = a._personal||{};
     Object.entries(p.injuries||{}).forEach(([zid,inj])=>{
       if(!inj.pain || inj.pain<=0 || !injuryIsRecent(inj)) return;
       const sev = inj.severity||'leve';
-      add(a,'inj',(isRealInjury(inj)?'Lesión':'Molestia')+' · '+(allZones.find(z=>z.id===zid)?.label||zid)+' · '+(severityInfo(sev)?.label||'Leve').toLowerCase()+' · dolor '+inj.pain+'/10', sev==='grave'?0:sev==='moderada'?1:2);
+      const zone = allZones.find(z=>z.id===zid)?.label||zid;
+      add(a,'inj',(isRealInjury(inj)?'Lesión':'Molestia')+' · '+zone+' · '+(severityInfo(sev)?.label||'Leve').toLowerCase()+' · dolor '+inj.pain+'/10', sev==='grave'?0:sev==='moderada'?1:2, {zone, sev});
     });
     const m = calcLoadMetrics(p.history?._sessionLogs||[]);
     if(m?.acwr!=null && m.acwr>1.5) add(a,'acwr','ACWR '+m.acwr.toFixed(2), 3);
@@ -18704,18 +18760,50 @@ function renderDashboardContent() {
     if(sT!=null && sY!=null && sT-sY<=-20) add(a,'drop','Wellness bajó a '+sT+'% · ayer '+sY+'%', 4);
     else if(sT!=null && sT<50) add(a,'low','Wellness '+sT+'%', 5);
   });
-  const attRows = [...attMap.values()].sort((x,y)=>x.rank-y.rank || (x.a.name||'').localeCompare(y.a.name||''));
+  // Revisado = el profe ya lo miró hoy; si aparece algo nuevo (cambia la firma) vuelve a pendiente.
+  const attRows = [...attMap.values()].map(r=>{ r.sig = dashAttSig(r.items); const rv = r.a._personal?.dashReviewed; r.done = !!rv && rv.date===today && rv.sig===r.sig; return r; })
+    .sort((x,y)=>(x.done-y.done) || x.rank-y.rank || (x.a.name||'').localeCompare(y.a.name||''));
   const attCount = attRows.length;
+  const attPending = attRows.filter(r=>!r.done).length;
   const attIcon = k=> k==='inj' ? ATH_ICONS.inj : k==='acwr' ? ATH_ICONS.warn : ATH_ICONS.warn;
+  const nm = a=>esc(dashName(a));
+  const av = (a,sz)=>avatarHtml(a.name||a.email, a.color, sz, S.hideNames?null:a.photoUrl);
   const attPanel = (attRows.length || withoutWellness.length) ? `<div class="att-panel" id="dash-att">
-    <div class="att-side-t">Requieren atención${attRows.length?` (${attRows.length})`:''}</div>
-    ${attRows.map(r=>`<div class="att-row att-crit" onclick="adminOpenAthleteDash('${r.a.uid}')">
-      <span class="att-av">${avatarHtml(r.a.name||r.a.email, r.a.color, 36, r.a.photoUrl)}</span>
-      <div class="att-main"><div class="att-nm">${esc(r.a.name||r.a.email)}</div><div class="ar-chips">${r.items.map(it=>`<span class="ar-ch ar-al">${attIcon(it.kind)}${esc(it.txt)}</span>`).join('')}${teamBadgeHtml(r.a)}</div></div>
-      <span class="att-go">›</span>
-    </div>`).join('')}
-    ${withoutWellness.length?`<div class="att-row" onclick="openReminderScreen()"><span class="att-ic att-ic-n">${ATH_ICONS.clock}</span><div class="att-main"><div class="att-nm">${withoutWellness.length} ${withoutWellness.length===1?'atleta sin wellness hoy':'atletas sin wellness hoy'}</div><div class="att-note">${esc(withoutWellness.slice(0,4).map(a=>a.name||a.email).join(', '))}${withoutWellness.length>4?' y '+(withoutWellness.length-4)+' más':''}</div></div><button class="abtn abtn-p att-btn" onclick="event.stopPropagation();openReminderScreen()">Enviar recordatorio</button></div>`:''}
+    <div class="att-side-t">Requieren atención${attRows.length?` (${attPending===attCount?attCount:attPending?attPending+' de '+attCount:'todos revisados'})`:''}</div>
+    ${attRows.map(r=>{
+      const top = r.items.reduce((x,y)=>y.rank<x.rank?y:x);
+      const wa = r.a.phone
+        ? `<a class="abtn att-act att-wa" href="${waUrl(r.a.phone, '¡Hola! ¿Cómo venís hoy?')}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${WA_ICON}WhatsApp</a>`
+        : `<button class="abtn att-act" onclick="event.stopPropagation();openAthletePhone('${r.a.uid}')">${WA_ICON}Sumar teléfono</button>`;
+      return r.done
+      ? `<div class="att-row att-done" onclick="adminOpenAthleteDash('${r.a.uid}')">
+        <span class="att-av">${av(r.a,30)}</span>
+        <div class="att-main"><div class="att-nm">${nm(r.a)} <span class="st st-ok">Revisado</span></div></div>
+        <button class="abtn att-act" onclick="event.stopPropagation();toggleDashReviewed('${r.a.uid}','${r.sig}')">Deshacer</button>
+      </div>`
+      : `<div class="att-row att-crit" onclick="adminOpenAthleteDash('${r.a.uid}')">
+      <span class="att-av">${av(r.a,36)}</span>
+      <div class="att-main"><div class="att-nm">${nm(r.a)}</div><div class="ar-chips">${r.items.map(it=>`<span class="ar-ch ar-al">${attIcon(it.kind)}${esc(it.txt)}</span>`).join('')}${teamBadgeHtml(r.a)}</div>
+        <div class="att-todo"><b>Qué hacer:</b> ${esc(dashTodo(top))}</div>
+        <div class="att-acts">
+          <button class="abtn att-act att-ok" onclick="event.stopPropagation();toggleDashReviewed('${r.a.uid}','${r.sig}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Marcar revisado</button>
+          ${wa}
+          <button class="abtn att-act" onclick="event.stopPropagation();adminOpenAthleteDash('${r.a.uid}')">Ver ficha</button>
+        </div>
+      </div>
+    </div>`; }).join('')}
+    ${withoutWellness.length?`<div class="att-row" onclick="openReminderScreen()"><span class="att-ic att-ic-n">${ATH_ICONS.clock}</span><div class="att-main"><div class="att-nm">${withoutWellness.length} ${withoutWellness.length===1?'atleta sin wellness hoy':'atletas sin wellness hoy'}</div><div class="att-note">${withoutWellness.slice(0,4).map(nm).join(', ')}${withoutWellness.length>4?' y '+(withoutWellness.length-4)+' más':''}</div></div><button class="abtn abtn-p att-btn" onclick="event.stopPropagation();openReminderScreen()">Enviar recordatorio</button></div>`:''}
   </div>` : '';
+
+  // ── Semáforo de hoy: cada atleta en un solo anillo ──
+  const sem = [{k:'ok',label:'Bien',color:'var(--green)',list:[]},{k:'warn',label:'A seguir',color:'var(--amber)',list:[]},{k:'bad',label:'Atención',color:'var(--red)',list:[]},{k:'none',label:'Sin wellness',color:'var(--text3)',list:[]}];
+  athletes.forEach(a=>{ const t = getDashAthleteStatus(a).tier; sem[t===0?2:!hasWellnessToday(a)?3:t===1?1:0].list.push(a); });
+  const ring = (n,c)=>{ const C=2*Math.PI*24, f=totalAthletes?n/totalAthletes:0; return `<svg class="sem-ring" viewBox="0 0 60 60"><circle cx="30" cy="30" r="24" fill="none" stroke="var(--bg4)" stroke-width="6"/>${n?`<circle cx="30" cy="30" r="24" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C*f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 30 30)"/>`:''}<text x="30" y="35" text-anchor="middle">${n}</text></svg>`; };
+  const semPanel = `<div class="sem-panel">${sem.map(b=>`<div class="sem-b">
+      ${ring(b.list.length, b.color)}
+      <div class="sem-t"><div class="sem-l" style="color:${b.k==='none'?'var(--text2)':b.color}">${b.label}</div>
+        <div class="sem-n">${b.list.length?b.list.slice(0,3).map(a=>`<span onclick="adminOpenAthleteDash('${a.uid}')">${nm(a)}</span>`).join(', ')+(b.list.length>3?` y ${b.list.length-3} más`:''):'—'}</div></div>
+    </div>`).join('')}</div>`;
 
   // ── Lesiones recientes (con el mismo filtro) ──
   const recentFeed = getRecentInjuryFeed(athletes).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
@@ -18724,11 +18812,16 @@ function renderDashboardContent() {
   const recentByAth = new Map();
   recentFeed.forEach(r=>{ if(!recentByAth.has(r.athlete.uid)) recentByAth.set(r.athlete.uid, {a:r.athlete, items:[]}); recentByAth.get(r.athlete.uid).items.push(r); });
   const whenOf = d => { const n = d ? Math.round((new Date(todayLocal()+'T00:00:00') - new Date(d+'T00:00:00'))/86400000) : null; return n==null ? 'sin fecha' : n<=0 ? 'hoy' : n===1 ? 'ayer' : `hace ${n} días`; };
+  // Mapa del plantel: cada zona pintada con la peor gravedad reciente
+  const zoneWorst = {}, sevRank = {grave:3, moderada:2, leve:1};
+  recentFeed.forEach(r=>{ const cur = zoneWorst[r.zoneId]; if(!cur || (sevRank[r.severity]||1)>(sevRank[cur.severity]||1)) zoneWorst[r.zoneId] = {pain:r.pain, severity:r.severity}; });
+  const squadMap = recentFeed.length ? `<div class="att-bm">${['front','back'].map(s=>`<div>${bodyMapSvg(s, z=>'body-zone'+bodyZoneSevCls(zoneWorst[z.id]), 'void', 170)}</div>`).join('')}</div>` : '';
   const recentPanel = `<div class="att-side">
     <div class="att-side-t">Molestias y lesiones recientes (${recentByAth.size})</div>
+    ${squadMap}
     ${recentByAth.size ? [...recentByAth.values()].map(g=>`<div class="att-row att-grp" onclick="adminOpenAthleteDash('${g.a.uid}')">
         <div class="att-main">
-          <div class="att-nm">${esc(g.a.name||g.a.email)} ${teamBadgeHtml(g.a)}</div>
+          <div class="att-nm">${nm(g.a)} ${teamBadgeHtml(g.a)}</div>
           ${g.items.map(r=>`<div class="inj-line">
             <div class="inj-line-m"><span class="inj-kind${r.isInjury?' les':''}">${r.isInjury?'Lesión':'Molestia'}</span>${injuryBadgesHtml({severity:r.severity, zoneLabel:r.zoneLabel, pain:r.pain})}<span class="att-when">${whenOf(r.date)}</span></div>
             ${r.note?`<div class="att-note">"${esc(r.note)}"</div>`:''}
@@ -18779,6 +18872,7 @@ function renderDashboardContent() {
       ${attSplit?`<div class="metric-card-sub" style="color:var(--red)">${attSplit}</div>`:''}
     </div>
   </div>`;
+  html += semPanel;
   html += attPanel ? (isDesktop ? `<div class="att-grid">${attPanel}${recentPanel}</div>` : `${attPanel}${recentFeed.length?recentPanel:''}`) : (recentFeed.length ? `<div class="att-grid att-solo">${recentPanel}</div>` : '');
 
   html += `<div class="dash-tools">
@@ -18788,11 +18882,62 @@ function renderDashboardContent() {
     <div id="dash-athlete-list">${renderDashboardAthleteList()}</div>`;
   // Frase de estado del encabezado: cambia con los datos (no es un cartel de ayuda)
   const subTxt = capFirst(new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})) + '. ' +
-    (attCount ? `${attCount} ${attCount===1?'atleta necesita':'atletas necesitan'} que ${attCount===1?'lo':'los'} mires antes de entrenar.` : 'Nadie requiere atención hoy.');
+    (attPending ? `${attPending} ${attPending===1?'atleta necesita':'atletas necesitan'} que ${attPending===1?'lo':'los'} mires antes de entrenar.` : attCount ? 'Ya revisaste a todos los que requerían atención.' : 'Nadie requiere atención hoy.');
   setTimeout(()=>{ const s=document.getElementById('dash-sub'); if(s) s.textContent=subTxt; });
   return html;
 }
 window.renderDashboardContent=renderDashboardContent;
+
+// ── Inicio accionable: qué hacer, revisado, WhatsApp, ocultar nombres ──
+const WA_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 8.5c0 3.5 2.6 6.5 6.5 6.5l1-1.6-2-1-1 .9c-1.2-.5-2.3-1.6-2.8-2.8l.9-1-1-2z"/></svg>';
+// Sugerencia por reglas para lo más urgente de cada atleta (sin IA: siempre la misma regla).
+function dashTodo(it) {
+  const zone = String(it.zone||"").toLowerCase();
+  // Frases del profe (2026-12-08)
+  if(it.kind==='inj') return it.sev==='grave' ? `Sin carga en ${zone}` : it.sev==='moderada' ? `Modificar sesión: adaptar ejercicios que involucren ${zone}` : `Preguntar cómo está de su molestia en ${zone} antes de entrenar`;
+  if(it.kind==='acwr') return 'Preguntar cómo se siente. Posibilidad de disminuir volumen o intensidad o ambas.';
+  if(it.kind==='drop') return 'Conversar con el jugador antes de entrenar, por qué disminuyó su Wellness';
+  return 'Conversar con el jugador antes de entrenar, cómo se siente (probablemente estresado, dolor muscular y mal descanso)';
+}
+window.dashTodo = dashTodo;
+function dashAttSig(items) { let h = 0; const s = items.map(i=>i.kind+i.txt).sort().join('|'); for(let i=0;i<s.length;i++) h = (h*31 + s.charCodeAt(i))|0; return (h>>>0).toString(36); }
+async function toggleDashReviewed(uid, sig) {
+  const targets = [(S.dashAthletes||[]).find(x=>x.uid===uid), (S.adminAthletes||[]).find(x=>x.uid===uid)].filter(Boolean);
+  if(!targets.length) return;
+  const cur = targets[0]._personal?.dashReviewed;
+  const val = cur && cur.date===todayLocal() && cur.sig===sig ? null : {date:todayLocal(), sig};
+  targets.forEach(a=>{ if(!a._personal) a._personal = {}; a._personal.dashReviewed = val; });
+  const el = document.getElementById('dashboard-content');
+  if(el) el.innerHTML = renderDashboardContent();
+  try { await updateDocSafe(doc(db,'personal',uid), {dashReviewed: val}); }
+  catch(e) { showToast('No se pudo guardar — se va a mostrar de nuevo si recargás'); }
+}
+window.toggleDashReviewed = toggleDashReviewed;
+async function openAthletePhone(uid) {
+  await adminOpenAthleteDash(uid);
+  setAtletaSubview('perfil');
+  setTimeout(()=>{ const i = document.getElementById('edit-phone-'+uid); if(i){ i.scrollIntoView({block:'center'}); i.focus(); } }, 300);
+}
+window.openAthletePhone = openAthletePhone;
+// Ocultar nombres (para proyectar o compartir pantalla): iniciales y sin fotos en el Inicio.
+S.hideNames = localStorage.getItem('gm-hide-names')==='1';
+function dashName(a) { const n = a.name||a.email||''; return S.hideNames ? getInitials(n) : n; }
+window.dashName = dashName;
+function hideNamesBtnInner(sidebar) {
+  const t = S.hideNames?'Mostrar nombres':'Ocultar nombres';
+  return `<svg width="${sidebar?18:14}" height="${sidebar?18:14}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${S.hideNames?'':'<path d="M4 4l16 16"/>'}</svg>${sidebar?`<span class="sb-lbl" style="font-size:13px">${t}</span>`:t}`;
+}
+window.hideNamesBtnInner = hideNamesBtnInner;
+function toggleHideNames() {
+  S.hideNames = !S.hideNames;
+  localStorage.setItem('gm-hide-names', S.hideNames?'1':'0');
+  const b = document.getElementById('dash-hide'); if(b) b.innerHTML = hideNamesBtnInner();
+  const sb = document.getElementById('sb-hide-btn'); if(sb) sb.innerHTML = hideNamesBtnInner(true);
+  const el = document.getElementById('dashboard-content');
+  if(el && S.dashLoaded) el.innerHTML = renderDashboardContent();
+  else if(S.currentView==='atletas' && !S._inAthleteDetail) renderMain(); // la lista de Atletas usa la misma fila
+}
+window.toggleHideNames = toggleHideNames;
 
 function scrollToDashAtt() { const el=document.getElementById('dash-att'); if(el) el.scrollIntoView({behavior:'smooth', block:'start'}); }
 window.scrollToDashAtt = scrollToDashAtt;
@@ -19195,8 +19340,7 @@ function renderLibraryView() {
   const allTags = [...new Set(S.library.flatMap(e=>e.tags||[]))].sort();
   // mismo encabezado que Atletas y Rutinas: volver a la izquierda, "+ Nuevo" a la derecha
   return `<div class="team-detail-header">
-    <button class="back-btn" data-back="admin-main">‹</button>
-    <div class="team-detail-title">Biblioteca de ejercicios</div>
+    <div class="team-detail-title">Ejercicios</div>
     <button class="abtn abtn-p" onclick="addLibraryExercise()">+ Nuevo</button>
   </div>
 

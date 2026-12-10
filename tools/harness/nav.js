@@ -6,8 +6,10 @@
   await wait(800);
   const TABS=['dashboard','teams','atletas','admin'];
   const navBtn=id=>[...document.querySelectorAll('#bb-'+id+', #sidebar-nav .sidebar-item')].filter(b=>b.id==='bb-'+id||(b.getAttribute('onclick')||'').includes("'"+id+"'")).find(b=>b.offsetParent!==null);
-  const tap=async id=>{ const b=navBtn(id); if(!b){ fails.push('no encuentro el botón '+id); return; } b.click(); await wait(); };
-  const active=()=>TABS.filter(id=>{ const b=navBtn(id); return b&&b.classList.contains('active'); });
+  // En el celular, Ejercicios / Comparar / Panel admin están dentro de "Más"
+  const MORE=['library','compare','admin'];
+  const tap=async id=>{ let b=navBtn(id); if(!b&&MORE.includes(id)&&navBtn('more')){ navBtn('more').click(); await wait(300); b=document.querySelector('#more-overlay.open .more-item[onclick*="\''+id+'\'"]'); } if(!b){ fails.push('no encuentro el botón '+id); return; } b.click(); await wait(); };
+  const active=()=>TABS.filter(id=>{ const b=navBtn(id); return b ? b.classList.contains('active') : MORE.includes(id)&&!!navBtn('more')?.classList.contains('active'); });
   const back=async()=>{ const b=document.querySelector('#main .back-btn'); if(!b){ fails.push('no hay botón ‹ en '+S.currentView+'/'+S.adminView); return; } b.click(); await wait(600); };
   const inFicha=uid=>S.atletaView&&S.atletaView.uid===uid&&!!document.querySelector('#main .back-btn');
   const TITLE={dashboard:null, teams:/Equipos/, atletas:/Atletas/, admin:/Panel admin/};
@@ -39,11 +41,20 @@
     'editor de rutinas':async()=>{ await tap('admin'); adminGoRoutines(); await wait(300); editRoutine('r1'); await wait(300); },
     'Comparar':async()=>{ await tap('admin'); adminGoCompare(); await wait(500); },
     'Biblioteca':async()=>{ await tap('admin'); switchView('library'); await wait(300); },
+    'Rutinas (barra)':async()=>{ await tap('routines'); await wait(300); },
+    'Ejercicios (barra)':async()=>{ await tap('library'); await wait(300); },
+    'Comparar (barra)':async()=>{ await tap('compare'); await wait(600); },
     'Ajustes':async()=>{ switchView('settings'); await wait(300); },
     'Notificaciones':async()=>{ switchView('notifications'); await wait(300); },
     'reporte semanal':async()=>{ await tap('atletas'); openAtleta('u0'); await wait(900); await openWeeklyReport('u0'); await wait(300); },
   };
   for(const [name,go] of Object.entries(START)) for(const id of TABS) { await go(); await tap(id); atRoot(id,name); }
+  // las secciones nuevas de la barra: abren su pantalla y quedan marcadas
+  const marked=id=>{ const b=navBtn(id); return b ? b.classList.contains('active') : !!navBtn('more')?.classList.contains('active'); };
+  await tap('routines'); ok(S.currentView==='admin'&&S.adminView==='routines'&&marked('routines')&&!marked('admin'),'barra → Rutinas: lista y menú marcado');
+  editRoutine('r1'); await wait(300); ok(marked('routines'),'editor abierto desde Rutinas: el menú sigue en Rutinas'); await back(); ok(S.adminView==='routines','‹ del editor vuelve a Rutinas ('+S.adminView+')');
+  await tap('library'); ok(S.currentView==='library'&&marked('library'),'barra → Ejercicios: biblioteca y menú marcado');
+  await tap('compare'); await wait(600); ok(S.adminView==='compare_athletes'&&marked('compare')&&!document.querySelector('#main .back-btn'),'barra → Comparar: sin ‹ y menú marcado');
   // tocar la sección en la que ya estás también te lleva a su pantalla principal
   await tap('atletas'); openAtleta('u0'); await wait(900); await tap('atletas'); atRoot('atletas','Atletas (repetido)');
   // ── el "‹" vuelve a donde estabas ──

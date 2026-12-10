@@ -24,6 +24,25 @@
   await wait(100);
   ok(document.querySelector('.dash-head .page-title')?.textContent==='Inicio' && /atleta(s)? necesita(n)? que l(o|os) mires|Nadie requiere atención/.test(document.getElementById('dash-sub')?.textContent||''),'v2: encabezado Inicio con frase de estado');
   ok(!!document.querySelector('.att-side .st.st-warn, .att-side .st.st-ok, .att-side .st.st-bad'),'v2: molestia reciente con pastilla de estado');
+  // Paso 2: Inicio accionable
+  { const dc=()=>document.getElementById('dashboard-content');
+    ok(/Qué hacer:\s*Modificar sesión: adaptar ejercicios que involucren rodilla/.test(dc().querySelector('.att-crit .att-todo')?.textContent||''),'inicio: "Qué hacer" sale de la regla (molestia moderada)');
+    const nums=[...dc().querySelectorAll('.sem-b .sem-ring text')].map(t=>+t.textContent);
+    ok(nums.length===4 && nums.reduce((s,n)=>s+n,0)===getDashAthletes().length,'inicio: semáforo de 4 anillos que suma el plantel ('+nums.join('+')+')');
+    ok(!!dc().querySelector('.att-side .att-bm svg'),'inicio: mapa del plantel en molestias recientes');
+    ok(!!dc().querySelector('.att-crit button.att-act[onclick*="openAthletePhone"]'),'inicio: sin teléfono ofrece cargarlo');
+    const u2=(S.dashAthletes||[]).find(a=>a.uid==='u2'); u2.phone='+5492215551234'; dc().innerHTML=renderDashboardContent();
+    ok((dc().querySelector('.att-crit a.att-wa')?.getAttribute('href')||'').startsWith('https://wa.me/5492215551234?text='),'inicio: con teléfono, botón de WhatsApp directo'); delete u2.phone;
+    dc().querySelector('.att-crit .att-ok').click(); await wait(600);
+    const P2=JSON.parse(localStorage.getItem('__db')).personal;
+    ok(P2.u2?.dashReviewed?.date===todayLocal() && Object.keys(P2).filter(k=>P2[k]?.dashReviewed).join()==='u2','inicio: marcar revisado se guarda solo en el atleta');
+    ok(!!dc().querySelector('.att-done') && !dc().querySelector('.att-crit') && /Ya revisaste/.test(document.getElementById('dash-sub')?.textContent||''),'inicio: revisado se achica y la frase de estado lo cuenta');
+    dc().querySelector('.att-done .att-act').click(); await wait(600);
+    ok(JSON.parse(localStorage.getItem('__db')).personal.u2.dashReviewed==null && !!dc().querySelector('.att-crit'),'inicio: deshacer revisado');
+    toggleHideNames(); await wait(200);
+    ok(!dc().innerText.includes('Rossi Lucas') && dc().innerText.includes('RL') && /Mostrar nombres/.test(document.getElementById('dash-hide')?.textContent||''),'inicio: ocultar nombres deja iniciales');
+    toggleHideNames(); await wait(200); ok(dc().innerText.includes('Rossi Lucas'),'inicio: mostrar nombres de nuevo');
+    txtBad('inicio accionable'); }
   switchView('atletas'); await wait(1500); txtBad('atletas'); ok(document.querySelectorAll('#atletas-list .ar-row').length===3,'atletas: 3 individuales');
   ok(document.querySelectorAll('#atletas-list .ar-row.ar-full .ar-load').length===3 && document.querySelectorAll('#atletas-list .ar-st').length===3 && !!document.querySelector('#atletas-list .ar-head'),'atletas: misma fila que el Dashboard (ACWR, UA y estado)');
   openAtleta('u0'); await wait(1200); for(const v of ['rutina','wellness','stats','evals','perfil']){ setAtletaSubview(v); await wait(800); txtBad('ficha '+v); }
@@ -80,13 +99,15 @@
   { const P=()=>JSON.parse(localStorage.getItem('__db')).personal; const others=JSON.stringify([P().admin1,P().u1,P().u2]);
     ok(!!document.querySelector('[onclick^="openAdminBodyMap"]'),'ficha: botón para cargar molestias');
     document.querySelector('[onclick^="openAdminBodyMap"]').click(); await wait(300);
-    ok(document.querySelectorAll('#bodymap-body .body-zone').length===BODY_ZONES.front.length+BODY_ZONES.back.length,'mapa del profe: todas las zonas del cuerpo');
+    ok(new Set([...document.querySelectorAll('#bodymap-body .body-zone')].map(g=>g.getAttribute('onclick'))).size===BODY_ZONES.front.length+BODY_ZONES.back.length,'mapa del profe: todas las zonas del cuerpo');
+    ok(document.querySelectorAll('#bodymap-body .body-zone[onclick="abmSelectZone(\'brazo_der_b\')"]').length===2,'mapa del profe: el tríceps se toca de frente y de espalda (misma zona)');
     { const ids=[...BODY_ZONES.front,...BODY_ZONES.back].map(z=>z.id), need=['cuad_der','aductor_der','aductor_izq','oblicuo_der','muneca_izq','mano_izq','dorsal_izq','isq_der','gemelo_izq','pecho','abdomen','cadera','hombro_izq_b'];
       ok(need.every(i=>ids.includes(i)) && new Set(ids).size===ids.length,'mapa de músculos: zonas nuevas y viejas, sin repetidos');
       const box=id=>document.querySelector('#bodymap-body .body-zone[onclick="abmSelectZone(\''+id+'\')"]').getBoundingClientRect();
       ok(box('cuad_der').left<box('cuad_izq').left && box('aductor_der').left<box('aductor_izq').left,'mapa de frente: la derecha del atleta a la izquierda de la pantalla');
       ok(box('isq_izq').left<box('isq_der').left,'mapa de espalda: la izquierda del atleta a la izquierda de la pantalla');
-      ok(box('cuad_der').right<=box('aductor_der').left+2 && box('muneca_izq').bottom<=box('mano_izq').top+1,'mapa: cuádriceps y aductor separados; muñeca y mano separadas'); }
+      const cx=id=>{const b=box(id);return b.left+b.width/2}, cy=id=>{const b=box(id);return b.top+b.height/2};
+      ok(cx('cuad_der')<cx('aductor_der') && cy('muneca_izq')<cy('mano_izq') && cy('rodilla_der')<cy('tobillo_der'),'mapa: aductor por dentro del cuádriceps; muñeca arriba de la mano; rodilla arriba del tobillo'); }
     const z=BODY_ZONES.front[3].id; document.querySelector('#bodymap-body .body-zone[onclick*="'+z+'"]').dispatchEvent(new MouseEvent('click',{bubbles:true})); await wait(250);
     await abmSave(false); ok(!P().u0.injuries?.[z],'mapa del profe: sin dolor marcado no guarda');
     abmSet('pain',6); abmSet('isInjury',true); abmSet('type','muscular'); document.getElementById('abm-note').value='Tirón entrenando'; document.getElementById('abm-note').dispatchEvent(new Event('input',{bubbles:true}));
@@ -103,6 +124,12 @@
   // edad / altura / peso editables por el profe
   { const i=document.querySelector('input[id^="basic-weight-"]'); ok(!!i,'ficha: edad, altura y peso editables'); i.value='78,5'; i.dispatchEvent(new Event('blur')); await wait(500);
     ok(JSON.parse(localStorage.getItem('__db')).users.u0.weight===78.5,'ficha: el peso queda guardado en el atleta'); }
+  // teléfono del atleta cargado por el profe (para WhatsApp)
+  { const i=document.querySelector('input[id^="edit-phone-"]'); ok(!!i,'ficha: campo de teléfono'); i.value='0221 15 555-1234'; i.dispatchEvent(new Event('blur')); await wait(500);
+    const us=JSON.parse(localStorage.getItem('__db')).users;
+    ok(us.u0.phone==='+5492215551234','ficha: el teléfono se guarda en formato internacional en el atleta');
+    ok(!us.admin1.phone&&!us.u1.phone,'ficha: el teléfono no cae en el admin ni en otro atleta');
+    ok(waUrl(us.u0.phone,'hola')==='https://wa.me/5492215551234?text=hola','ficha: link de WhatsApp con el número'); }
   // carga de partido con rival, en nombre del atleta
   { openProxyForm('u6'); await wait(300); proxySetMins('partido','70'); proxySetRpe('partido',8); await wait(150); const ni=document.querySelector('#proxy-body .px-note'); ok(!!ni,'cargar datos: campo de rival en el partido'); ni.value='vs Club X'; ni.dispatchEvent(new Event('input',{bubbles:true})); await saveProxyForm(); await wait(600);
     ok(JSON.parse(localStorage.getItem('__db')).personal.u6.history._sessionLogs.some(l=>l.activity==='partido'&&l.mins===70&&l.rpe===8&&l.note==='vs Club X'),'cargar datos: partido con rival guardado en u6'); }
@@ -209,7 +236,7 @@
   // ── biblioteca: logo nuevo en los ejercicios sin video, volver a la izquierda, avisos claros ──
   { const noV=S.library.find(e=>!S.videos[e.id]); const row=document.getElementById('libname-'+noV.id).closest('.lib-row');
     ok(!!row.querySelector('svg.lm use[href="#gm-mark"]')&&!row.querySelector('rect'),'biblioteca: el ejercicio sin video muestra el logo nuevo, no la mancuerna vieja');
-    const bb=document.querySelector('#main .team-detail-header .back-btn'); ok(!!bb&&bb.getBoundingClientRect().left<document.querySelector('#main .team-detail-title').getBoundingClientRect().left,'biblioteca: volver a la izquierda, como en Atletas y Rutinas');
+    ok(!document.querySelector('#main .team-detail-header .back-btn')&&/Ejercicios/.test(document.querySelector('#main .team-detail-title')?.textContent||''),'biblioteca: es una sección de la barra (título Ejercicios, sin ‹)');
     ok(!document.querySelector('#lib-view-body .lib-row [data-videokey]')||!canEditLib(noV.id),'biblioteca: sin botón de video aparte en los ejercicios que se pueden editar');
     const tr=S.library.find(e=>getExerciseMainCategory(e.tags)&&getMissingLibRules(e.tags).length); if(tr) ok(/falta subcategoría/.test(document.getElementById('libname-'+tr.id).innerText),'biblioteca: con categoría pero sin subcategoría dice "falta subcategoría"');
     const used=S.library.find(e=>libExerciseRoutineCount(e.id)>0); deleteLibraryExercise(used.id); await wait(250);
@@ -1012,8 +1039,21 @@
     const fl=document.querySelector('.af-line'); ok(!!fl&&/Equipo/i.test(fl.innerText)&&/Edad/i.test(fl.innerText)&&/21 años/.test(fl.innerText),'ficha: datos del atleta en una línea, cada uno con su nombre');
     ok(document.documentElement.scrollWidth<=innerWidth+1,'ficha: la línea de datos no se sale de la pantalla');
     goBackFromAthleteDetail(); await wait(400); switchView('admin'); S.adminView='main'; renderMain(); await wait(300);
-    ok(document.querySelectorAll('.ap-grid .ap-tile').length===9&&/Panel admin/.test(document.getElementById('main').innerText)&&/Entrenadores/.test(document.querySelector('.ap-grid').innerText),'panel admin: 9 tarjetas (con "Tu portada", "Entrenadores" y "Descargar copia de todo")');
-    document.querySelector('.ap-tile[onclick="adminGoRoutines()"]').click(); await wait(600); ok(S.adminView==='routines','panel admin: la tarjeta Rutinas abre Gestión de rutinas');
+    { const g=document.querySelector('.ap-grid')?.innerText||'';
+      ok(document.querySelectorAll('.ap-grid .ap-tile').length===3&&/Panel admin/.test(document.getElementById('main').innerText)&&/Tu portada/.test(g)&&/Entrenadores/.test(g)&&/Descargar copia/.test(g),'panel admin: solo Tu portada, Entrenadores y Descargar copia');
+      ok(!/Rutinas|Biblioteca|Comparar|Cerrar sesión/.test(g),'panel admin: lo demás ya no está repetido adentro'); }
+    // barra del profe: Rutinas, Ejercicios y Comparar son secciones propias
+    navMenu('routines'); await wait(600); ok(S.currentView==='admin'&&S.adminView==='routines'&&activeNavTab()==='routines'&&!document.querySelector('#main .back-btn'),'barra: Rutinas abre la lista, marcada y sin ‹');
+    navMenu('library'); await wait(500); ok(S.currentView==='library'&&/Ejercicios/.test(document.querySelector('#main .team-detail-title')?.textContent||'')&&!document.querySelector('#main .back-btn'),'barra: Ejercicios abre la biblioteca sin ‹');
+    navMenu('compare'); await wait(900); ok(S.adminView==='compare_athletes'&&activeNavTab()==='compare'&&!document.querySelector('#main .back-btn'),'barra: Comparar atletas desde la barra, sin ‹');
+    await adminGoCompare('all'); await wait(600); ok(!!document.querySelector('#main .back-btn'),'comparar desde otra pantalla conserva su ‹');
+    if(innerWidth<900){ ok(document.querySelectorAll('#bottombar .bb-btn').length===5&&!!document.getElementById('bb-more'),'celular: 4 secciones + Más');
+      navMenu('more'); await wait(300); const items=[...document.querySelectorAll('#more-overlay.open .more-item')].map(b=>b.textContent); ok(items.join()==='Ejercicios,Comparar atletas,Panel admin','Más: Ejercicios, Comparar y Panel admin ('+items.join()+')');
+      document.querySelector('#more-overlay .more-item[onclick*="admin"]').click(); await wait(500); ok(S.currentView==='admin'&&S.adminView==='main'&&!document.querySelector('#more-overlay.open')&&document.getElementById('bb-more')?.classList.contains('active'),'Más → Panel admin: cierra el menú y marca Más'); }
+    else { const lbl=[...document.querySelectorAll('#sidebar-nav .sb-lbl')].map(x=>x.textContent); ok(lbl.join()==='Inicio,Equipos,Atletas,Rutinas,Ejercicios,Comparar atletas,Panel admin','compu: barra con las 7 secciones ('+lbl.join()+')');
+      ok(!!document.querySelector('#sb-hide-btn .sb-lbl'),'compu: Ocultar nombres en la barra');
+      document.getElementById('sb-hide-btn').click(); await wait(200); ok(S.hideNames&&/Mostrar nombres/.test(document.getElementById('sb-hide-btn').textContent),'compu: Ocultar nombres desde la barra'); document.getElementById('sb-hide-btn').click(); await wait(200); ok(!S.hideNames,'compu: Mostrar nombres de nuevo'); }
+    switchView('admin'); S.adminView='routines'; renderMain(); await wait(400);
     S.adminView='main'; renderMain(); await wait(200); txtBad('panel admin en tarjetas'); }
   // ── día que no es de gimnasio: muestra la sesión que falta de esta semana ──
   { const names=['Día 1','Día 2','Día 3','Día 4']; const td=mondayIndex(new Date()); const days=[0,1,2,3,4,5,6].filter(d=>d!==td).slice(0,4);

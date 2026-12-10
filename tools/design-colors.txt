@@ -108,3 +108,13 @@
 #ffb27a
 #fff
 #ffffff
+#e9eef5
+#c3cddc
+#8d9bb2
+#b3bed0
+#a3afc3
+#414b6b
+#2b3250
+#0b0d16
+#1e2338
+#55608a

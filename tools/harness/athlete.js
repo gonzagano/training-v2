@@ -15,6 +15,12 @@
     try{ switchView(v); }catch(e){ fails.push('switchView '+v+': '+e.message); continue; }
     await wait(900); txtBad('atleta '+v);
   }
+  // ── el atleta carga su teléfono en Ajustes ──
+  { const i=document.getElementById('my-phone'); ok(!!i,'ajustes: campo de teléfono');
+    if(i){ i.value='221 555 1234'; i.dispatchEvent(new Event('blur')); await wait(500);
+      ok(db().users.u1.phone==='+5492215551234','ajustes: el teléfono queda en su propio usuario');
+      ok(!db().users.u0.phone,'ajustes: el teléfono no cae en otro atleta');
+      const j=document.getElementById('my-phone'); ok(j&&j.value==='+54 9 221 555 1234','ajustes: el teléfono se muestra prolijo'); } }
   // ── cargar un kilo en el primer ejercicio de la sesión ──
   switchView('session'); await wait(900);
   const sessions=Object.keys(S.assignedRoutine?.sessions||{});
