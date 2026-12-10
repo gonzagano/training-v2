@@ -3798,19 +3798,24 @@ function renderExRow(ex,blockId,catIdx,forceReadOnly=false) {
   // cada serie arranca con los kilos que tocan y se tilda al terminarla.
   const nSets = isAthleteMode ? exSetCount(prescSeries) : 0;
   const defKg = (pctParts.length && rmValue) ? pctParts.map(p=>{ const n=parseDecimal(p); return isNaN(n)?null:fmtKg(roundPlate((n/100)*rmValue)); }) : [];
-  const setDef = nSets ? ((S._setDef = S._setDef||{})[ex.id] = {n:nSets, kg:Array.from({length:nSets},(_,i)=>defKg.length?defKg[Math.min(i,defKg.length-1)]:null)}) : null;
+  const repParts = prescReps ? String(prescReps).split('/').map(p=>p.trim()).filter(Boolean) : [];
+  const at = (a,i) => a.length ? a[Math.min(i,a.length-1)] : null;
+  const setDef = nSets ? ((S._setDef = S._setDef||{})[ex.id] = {n:nSets,
+    kg:Array.from({length:nSets},(_,i)=>at(defKg,i)), reps:Array.from({length:nSets},(_,i)=>at(repParts,i))}) : null;
   const setsHtml = setDef ? (()=>{
     const st = exSetState(d, setDef), next = st.done.indexOf(false), sel = S._setSel?.ex===ex.id ? S._setSel.i : -1;
-    // La serie tocada abre abajo sus kilos (− / número / +), por si levantó otro peso.
+    // La serie tocada abre abajo sus reps y kilos ("[6] × [− 80 +]", el × fijo), por si hizo otra cosa.
     const ed = sel>=0 && sel<st.kg.length ? `<div class="set-ed">
-        <span>Serie ${sel+1}</span>
-        <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},-2.5)" aria-label="Menos kilos">−</button>
-        <input class="set-kg" type="text" inputmode="decimal" aria-label="Kilos de la serie ${sel+1}" placeholder="kg" value="${attrEsc(st.kg[sel]??'')}" onchange="setSetKg('${ex.id}',${sel},this.value,false)">
-        <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},2.5)" aria-label="Más kilos">+</button>
-        ${st.done[sel] ? `<button type="button" class="set-edit" onclick="undoSet('${ex.id}',${sel})">Desmarcar</button>` : ''}
+        <div class="set-ed-h"><span>Serie ${sel+1}</span>${st.done[sel] ? `<button type="button" class="set-edit" onclick="undoSet('${ex.id}',${sel})">Desmarcar</button>` : ''}</div>
+        <div class="set-ed-r">
+          ${setDef.reps[sel]!=null ? `<input class="set-rep" type="text" inputmode="numeric" aria-label="Reps de la serie ${sel+1}" placeholder="reps" value="${attrEsc(st.reps[sel]??'')}" onchange="setSetReps('${ex.id}',${sel},this.value)"><span class="set-x">×</span>` : ''}
+          <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},-2.5)" aria-label="Menos kilos">−</button>
+          <input class="set-kg" type="text" inputmode="decimal" aria-label="Kilos de la serie ${sel+1}" placeholder="kg" value="${attrEsc(st.kg[sel]??'')}" onchange="setSetKg('${ex.id}',${sel},this.value,false)">
+          <button type="button" class="wl-adj set-adj" onclick="stepSetKg('${ex.id}',${sel},2.5)" aria-label="Más kilos">+</button>
+        </div>
       </div>` : '';
     return `<div class="set-grid">${st.kg.map((k,i)=>
-      `<button type="button" class="set-t${st.done[i]?' on':''}${i===next?' next':''}${i===sel?' sel':''}" onclick="toggleSet('${ex.id}',${i})"><small>Serie ${i+1}</small><b>${k??'—'}</b><small>kg</small></button>`).join('')}</div>${ed}`;
+      `<button type="button" class="set-t${st.done[i]?' on':''}${i===next?' next':''}${i===sel?' sel':''}" onclick="toggleSet('${ex.id}',${i})"><small>Serie ${i+1}</small><b>${setTileInner(st,setDef,i)}</b><small>kg</small></button>`).join('')}</div>${ed}`;
   })() : '';
   // Dosis del atleta en UNA línea grande: "4 × 8", con rango "4 × 6–8", o
   // solo las repeticiones si no hay series ("5 · 3 · 2 · 1" queda tal cual);
@@ -3995,25 +4000,50 @@ window.setField=setField;
 const exSetCount = s => { const m = /^\s*(\d{1,2})\s*$/.exec(String(s??'')); return m && +m[1]>=1 && +m[1]<=12 ? +m[1] : 0; };
 const kgTxt = n => String(n).replace('.',',');
 function exSetState(d, def) {
-  const n = def.n;
-  if(Array.isArray(d.setDone)) return {done:Array.from({length:n},(_,i)=>!!d.setDone[i]), kg:Array.from({length:n},(_,i)=>d.setKg?.[i]??def.kg[i]??null)};
+  const n = def.n, defReps = i => def.reps?.[i] ?? null;
+  if(Array.isArray(d.setDone)) return {done:Array.from({length:n},(_,i)=>!!d.setDone[i]), kg:Array.from({length:n},(_,i)=>d.setKg?.[i]??def.kg[i]??null), reps:Array.from({length:n},(_,i)=>d.setReps?.[i]??defReps(i))};
   // Cargado antes de las series, o por el profe desde la ficha: "100" con tilde = todas
-  // a 100; "80/85" = las primeras series hechas con esos kilos.
-  const sets = parseLoadSets(d.load).map(s=>kgTxt(s.kg));
+  // a 100; "80/85" = las primeras series hechas con esos kilos; "8x75/5x80" trae también las reps.
+  const sets = parseLoadSets(d.load).map(s=>({kg:kgTxt(s.kg), reps:s.reps!=null?String(s.reps):null}));
   const one = sets.length===1 && !!d.checked;
   return {
     done: Array.from({length:n},(_,i)=> one || i<sets.length || (!sets.length && !!d.checked)),
-    kg: Array.from({length:n},(_,i)=> one ? sets[0] : (sets[i] ?? def.kg[i] ?? null)),
+    kg: Array.from({length:n},(_,i)=> one ? sets[0].kg : (sets[i]?.kg ?? def.kg[i] ?? null)),
+    reps: Array.from({length:n},(_,i)=> (one ? sets[0].reps : sets[i]?.reps) ?? defReps(i)),
   };
 }
+// Lo que se guarda en "carga": solo kilos ("82,5", "75/80") si hizo las reps planificadas
+// y todas las series piden las mismas; si no, "8x75/6x77,5/5x80" (reps x kilos, como ya lo
+// entienden el RM automático, los récords y la ficha del profe).
+function setsLoadText(st, def) {
+  const idx = st.kg.map((k,i)=>i).filter(i=>st.done[i] && st.kg[i]!=null && st.kg[i]!=='');
+  const intRep = r => /^\d+$/.test(String(r??'').trim());
+  const withReps = idx.some(i=>intRep(st.reps[i])) && (idx.some(i=>String(st.reps[i]??'')!==String(def.reps?.[i]??'')) || new Set(def.reps||[]).size>1);
+  if(withReps) return idx.map(i=>intRep(st.reps[i]) ? `${String(st.reps[i]).trim()}x${st.kg[i]}` : st.kg[i]).join('/');
+  const ks = idx.map(i=>st.kg[i]);
+  return (st.done.every(Boolean) && ks.length===st.kg.length && ks.every(k=>k===ks[0])) ? ks[0] : ks.join('/');
+}
+window.setsLoadText = setsLoadText;
 function saveSetState(exId, st, redraw=true) {
-  const d = getED(getRoutineWeek(), S.currentSession, exId);
-  d.setDone = st.done; d.setKg = st.kg; d.checked = st.done.every(Boolean);
-  const ks = st.kg.filter((k,i)=>st.done[i] && k!=null && k!=='');
-  const load = (d.checked && ks.length===st.kg.length && ks.every(k=>k===ks[0])) ? ks[0] : ks.join('/');
-  setField(exId, 'load', load); // guarda, mira si es récord y mueve el RM
+  const d = getED(getRoutineWeek(), S.currentSession, exId), def = S._setDef?.[exId];
+  d.setDone = st.done; d.setKg = st.kg; d.setReps = st.reps; d.checked = st.done.every(Boolean);
+  setField(exId, 'load', setsLoadText(st, def||{reps:[]})); // guarda, mira si es récord y mueve el RM
   if(redraw) rerenderExRow(exId);
 }
+// Lo de adentro de la casilla: "8 × 75" (o solo "75" si la rutina no dice reps); lo que
+// cambió respecto de lo planificado va subrayado.
+function setTileInner(st, def, i) {
+  const u = (v, p) => `<span${String(v??'')!==String(p??'')?' class="set-chg"':''}>${attrEsc(v ?? '—')}</span>`;
+  return (def.reps?.[i]!=null ? u(st.reps[i], def.reps[i]) + ' × ' : '') + u(st.kg[i], def.kg[i]);
+}
+function setSetReps(exId, i, v) {
+  const def = S._setDef?.[exId]; if(!def) return;
+  const st = exSetState(getED(getRoutineWeek(), S.currentSession, exId), def);
+  st.reps[i] = String(v).trim() || def.reps?.[i] || null;
+  saveSetState(exId, st, false);
+  const b = document.querySelectorAll('#exrow-'+exId+' .set-t b')[i]; if(b) b.innerHTML = setTileInner(st, def, i);
+}
+window.setSetReps = setSetReps;
 function toggleSet(exId, i) {
   const def = S._setDef?.[exId]; if(!def) return;
   const st = exSetState(getED(getRoutineWeek(), S.currentSession, exId), def);
@@ -4037,7 +4067,7 @@ function setSetKg(exId, i, v, redraw=true) {
   st.kg[i] = String(v).trim() || null;
   saveSetState(exId, st, redraw);
   // Sin redibujar (el foco puede estar yendo a otra serie): solo se actualiza el número de la casilla.
-  if(!redraw) { const b = document.querySelectorAll('#exrow-'+exId+' .set-t b')[i]; if(b) b.textContent = st.kg[i] ?? '—'; }
+  if(!redraw) { const b = document.querySelectorAll('#exrow-'+exId+' .set-t b')[i]; if(b) b.innerHTML = setTileInner(st, def, i); }
 }
 window.setSetKg = setSetKg;
 function stepSetKg(exId, i, delta) {

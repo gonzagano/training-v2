@@ -51,7 +51,7 @@
       ok(!JSON.stringify(db().personal?.u2||{}).includes('83,5'),'la carga NO cayó en otro atleta');
       ok(!JSON.stringify(db().personal?.admin1||{}).includes('83,5'),'la carga NO cayó en el admin');
       renderMain(); await wait(600);
-      const again=sets?document.querySelector('#exrow-'+exId+' .set-t b')?.textContent:document.querySelector('#exrow-'+exId+' input.field-inp.load')?.value;
+      const again=sets?document.querySelector('#exrow-'+exId+' .set-t b span:last-child')?.textContent:document.querySelector('#exrow-'+exId+' input.field-inp.load')?.value;
       ok(again==='83,5','la carga se ve al re-dibujar ('+again+')');
       ok(document.querySelector('#exrow-'+exId+' .ex-check.checked'),'el tilde queda marcado');
       txtBad('sesión con carga');
@@ -69,7 +69,7 @@
     ok(!!row()?.querySelector('.set-t'),'series: la sentadilla muestra las series como botones');
     if(row()?.querySelector('.set-t')){
       const d=getED(getRoutineWeek(),S.currentSession,'x1'); delete d.setDone; delete d.setKg; d.load=''; d.checked=false; renderMain(); await wait(300);
-      const n=row().querySelectorAll('.set-t').length, kg0=row().querySelector('.set-t b').textContent, prog0=document.querySelector('#sess-prog b')?.textContent;
+      const n=row().querySelectorAll('.set-t').length, kg0=row().querySelector('.set-t b span:last-child').textContent, prog0=document.querySelector('#sess-prog b')?.textContent;
       ok(kg0==='82,5','series: cada serie arranca con lo que toca hoy ('+kg0+')');
       row().querySelector('.set-t').click(); await wait(1500);
       const e=sk();
@@ -78,7 +78,7 @@
       ok(document.getElementById('rest-timer-fab')?.classList.contains('rt-run')&&document.getElementById('rest-timer-panel')?.style.display!=='block','series: al terminar una serie arranca el descanso (en el botón, sin tapar las series)');
       ok(/Serie 1/.test(row().querySelector('.set-ed')?.textContent||'')&&!!row().querySelector('.set-ed .set-kg'),'series: al tocar la serie se abren sus kilos ahí mismo');
       row().querySelectorAll('.set-ed .set-adj')[1].click(); await wait(1200);
-      ok(sk()?.setKg?.[0]==='85'&&sk()?.load==='85'&&row().querySelector('.set-t b').textContent==='85','series: el + sube 2,5 kg esa serie ('+sk()?.load+')');
+      ok(sk()?.setKg?.[0]==='85'&&sk()?.load==='85'&&row().querySelector('.set-t b span:last-child').textContent==='85','series: el + sube 2,5 kg esa serie ('+sk()?.load+')');
       row().querySelector('.set-t').click(); await wait(300);
       ok(row().querySelector('.set-t').classList.contains('on'),'series: tocar una serie ya hecha no la desmarca');
       row().querySelector('.set-ed .set-edit').click(); await wait(1200);
@@ -88,6 +88,16 @@
       const e2=sk();
       ok(e2&&e2.setDone.length===n&&e2.setDone.every(Boolean)&&e2.checked&&e2.load==='85/82,5/82,5/82,5','series: el tilde grande marca todas ('+(e2&&e2.load)+')');
       ok(!JSON.stringify(JSON.parse(localStorage.getItem('__db')).personal.u2||{}).includes('setDone'),'series: no cae en otro atleta');
+      // reps por serie: la casilla dice "6 × 82,5"; si cambia las reps se guarda "5x82,5" y queda subrayado
+      ok(/^6 × 82,5$/.test(row().querySelectorAll('.set-t b')[1].textContent),'series: la casilla muestra reps × kilos ('+row().querySelectorAll('.set-t b')[1].textContent+')');
+      row().querySelectorAll('.set-t')[1].click(); await wait(300);
+      const rp=row().querySelector('.set-ed .set-rep'); ok(!!rp&&/×/.test(row().querySelector('.set-ed-r').textContent),'series: al tocar se editan reps y kilos con el × en el medio');
+      if(rp){ rp.value='5'; rp.dispatchEvent(new Event('change',{bubbles:true})); await wait(1200);
+        ok(sk()?.setReps?.[1]==='5'&&/^6x85\/5x82,5\/6x82,5\/6x82,5$/.test(sk()?.load||'')&&!!row().querySelectorAll('.set-t b')[1].querySelector('.set-chg'),'series: cambiar las reps se guarda como reps x kilos y queda subrayado ('+sk()?.load+')');
+        delete getED(getRoutineWeek(),S.currentSession,'x1').setReps; S._setSel=null; }
+      const P={n:4,reps:['8','6','6','4'],kg:['75','77,5','80','80']};
+      ok(setsLoadText({done:[true,true,false,false],reps:['8','5','6','4'],kg:['75','80','80','80']},P)==='8x75/5x80'&&setsLoadText({done:[true,true,true,true],reps:['8','6','6','4'],kg:['75','77,5','80','80']},P)==='8x75/6x77,5/6x80/4x80'&&setsLoadText({done:[true,true,true,true],reps:['6','6','6','6'],kg:['80','80','80','80']},{n:4,reps:['6','6','6','6'],kg:[]})==='80','series: lo que se guarda (8/6/6/4 al 75/77,5/80/80)');
+      ok(parseLoadSets('8x75/5x80').map(s=>s.kg+'@'+s.reps).join(' ')==='75@8 80@5','series: el RM automático lee las reps y los kilos de "8x75/5x80"');
       resetRestTimer(); txtBad('sesión con series'); } }
   // ── wellness por pasos: una pregunta por pantalla, horas con − / +, frase al final ──
   { const dd=new Date(); dd.setDate(dd.getDate()-2); const wk=toLocalDateStr(dd);
