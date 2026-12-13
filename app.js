@@ -3798,7 +3798,8 @@ function renderExRow(ex,blockId,catIdx,forceReadOnly=false) {
   // cada serie arranca con los kilos que tocan y se tilda al terminarla.
   const nSets = isAthleteMode ? exSetCount(prescSeries) : 0;
   const defKg = (pctParts.length && rmValue) ? pctParts.map(p=>{ const n=parseDecimal(p); return isNaN(n)?null:fmtKg(roundPlate((n/100)*rmValue)); }) : [];
-  const repParts = prescReps ? String(prescReps).split('/').map(p=>p.trim()).filter(Boolean) : [];
+  // En la casilla va un solo número: un rango "6–8" o "10-12" arranca en el primero (el atleta lo edita si hizo más).
+  const repParts = prescReps ? String(prescReps).split('/').map(p=>p.trim().replace(/^(\d+)\s*[-–—]\s*\d+$/, '$1')).filter(Boolean) : [];
   const at = (a,i) => a.length ? a[Math.min(i,a.length-1)] : null;
   const setDef = nSets ? ((S._setDef = S._setDef||{})[ex.id] = {n:nSets,
     kg:Array.from({length:nSets},(_,i)=>at(defKg,i)), reps:Array.from({length:nSets},(_,i)=>at(repParts,i))}) : null;
@@ -4034,7 +4035,7 @@ function saveSetState(exId, st, redraw=true) {
 // cambió respecto de lo planificado va subrayado.
 function setTileInner(st, def, i) {
   const u = (v, p) => `<span${String(v??'')!==String(p??'')?' class="set-chg"':''}>${attrEsc(v ?? '—')}</span>`;
-  return (def.reps?.[i]!=null ? u(st.reps[i], def.reps[i]) + ' × ' : '') + u(st.kg[i], def.kg[i]);
+  return (def.reps?.[i]!=null ? u(st.reps[i], def.reps[i]) + '<i class="set-tx">×</i>' : '') + u(st.kg[i], def.kg[i]); // × pegado: "12×72,5" entra en un celular de 360 px
 }
 function setSetReps(exId, i, v) {
   const def = S._setDef?.[exId]; if(!def) return;

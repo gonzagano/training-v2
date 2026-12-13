@@ -88,8 +88,10 @@
       const e2=sk();
       ok(e2&&e2.setDone.length===n&&e2.setDone.every(Boolean)&&e2.checked&&e2.load==='85/82,5/82,5/82,5','series: el tilde grande marca todas ('+(e2&&e2.load)+')');
       ok(!JSON.stringify(JSON.parse(localStorage.getItem('__db')).personal.u2||{}).includes('setDone'),'series: no cae en otro atleta');
-      // reps por serie: la casilla dice "6 × 82,5"; si cambia las reps se guarda "5x82,5" y queda subrayado
-      ok(/^6 × 82,5$/.test(row().querySelectorAll('.set-t b')[1].textContent),'series: la casilla muestra reps × kilos ('+row().querySelectorAll('.set-t b')[1].textContent+')');
+      // reps por serie: la casilla dice "6×82,5"; si cambia las reps se guarda "5x82,5" y queda subrayado
+      ok(/^6×82,5$/.test(row().querySelectorAll('.set-t b')[1].textContent),'series: la casilla muestra reps × kilos ('+row().querySelectorAll('.set-t b')[1].textContent+')');
+      // rango planificado (Press banca "6–8"): la casilla lleva un solo número
+      { const t=document.querySelector('#exrow-x2 .set-t b'); ok(!!t&&/^6×/.test(t.textContent)&&!/[–-]/.test(t.textContent),'series: con rango 6–8 la casilla dice un solo número ('+(t?.textContent||'sin casilla')+')'); }
       row().querySelectorAll('.set-t')[1].click(); await wait(300);
       const rp=row().querySelector('.set-ed .set-rep'); ok(!!rp&&/×/.test(row().querySelector('.set-ed-r').textContent),'series: al tocar se editan reps y kilos con el × en el medio');
       if(rp){ rp.value='5'; rp.dispatchEvent(new Event('change',{bubbles:true})); await wait(1200);

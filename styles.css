@@ -2415,6 +2415,8 @@ html{-webkit-tap-highlight-color:transparent}
 .set-t{min-width:0;border:1.5px solid var(--border2);background:var(--bg2);color:var(--text);border-radius:10px;padding:7px 0;text-align:center;cursor:pointer;font-family:var(--font-body)}
 .set-t small{display:block;font-size:11px;font-weight:700;color:var(--text3)}
 .set-t b{display:block;font-family:var(--font-num);font-size:15px;font-weight:800;line-height:1.35;white-space:nowrap;letter-spacing:-.3px}
+.set-t .set-tx{font-style:normal;font-weight:600;margin:0 2px;opacity:.75}
+@media (max-width:379px){.set-t b{font-size:13px}}
 .set-t.on{background:var(--green);border-color:var(--green);color:#fff}
 .set-t.on small{color:#fff}
 .set-t.next{border-color:var(--accent-text)}
