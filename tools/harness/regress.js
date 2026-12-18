@@ -687,6 +687,27 @@
     const hist={'w1-Día 1':{date:'2099-06-01', exercises:{x1:{load:200, rpe:9}}}};
     const keepName=x1.name; x1.name='Sentadilla Split'; const e1=latestRMEstimates(hist, rt, {}, {}); x1.name=keepName; const e2=latestRMEstimates(hist, rt, {}, {});
     ok(!e1.sentadilla_barra&&!!e2.sentadilla_barra,'Split con "De qué RM: sentadilla": no mueve el RM; la sentadilla libre sí'); }
+  // ── editor de rutinas: deshacer / rehacer (con clicks reales) ──
+  { switchView('admin'); adminGoRoutines(); await wait(600); editRoutine('r1'); await wait(500); S._routineCompare=false;
+    const d=getOrderedSessionNames(S.editingRoutine)[0]; S._routineEditSession=d; renderMain(); await wait(300);
+    const ids=()=>S.editingRoutine.sessions[d].map(b=>b.id).join(','), U=()=>document.getElementById('rt-undo'), R=()=>document.getElementById('rt-redo');
+    const ids0=ids(), saved0=JSON.stringify(JSON.parse(localStorage.getItem('__db')).routines.r1.sessions);
+    ok(!!U()&&U().disabled&&R().disabled,'deshacer: al abrir el editor las dos flechas están apagadas');
+    document.querySelector('#rblock-'+S.editingRoutine.sessions[d][0].id+' .block-header').click(); await wait(200);
+    ok(U().disabled,'deshacer: abrir o cerrar un bloque no cuenta como cambio');
+    document.querySelector('[onclick*="moveRoutineBlock"][onclick$=",1)"]').click(); await wait(300);
+    const ids1=ids(); const inp=document.querySelector('input[onchange^="setRoutineDuration"]'); inp.value='7'; inp.dispatchEvent(new Event('change',{bubbles:true})); await wait(300);
+    ok(ids1!==ids0&&getRoutineDurationWeeks(S.editingRoutine)===7&&!U().disabled,'deshacer: mover un bloque y cambiar la duración prende la flecha');
+    U().click(); await wait(300); ok(getRoutineDurationWeeks(S.editingRoutine)!==7&&ids()===ids1&&!R().disabled,'deshacer: vuelve solo el último cambio (la duración)');
+    U().click(); await wait(300); ok(ids()===ids0&&U().disabled,'deshacer: el segundo vuelve el bloque a su lugar, hasta el primer cambio');
+    R().click(); await wait(300); ok(ids()===ids1,'rehacer: vuelve a poner el bloque movido');
+    if(innerWidth>=768){ document.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true})); await wait(300); ok(ids()===ids0,'deshacer: Ctrl+Z en la compu');
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'y',ctrlKey:true,bubbles:true})); await wait(300); ok(ids()===ids1,'rehacer: Ctrl+Y en la compu'); }
+    U().click(); await wait(300); document.querySelector('[onclick*="moveRoutineBlock"][onclick$=",1)"]').click(); await wait(300);
+    ok(R().disabled,'rehacer: un cambio nuevo después de deshacer borra lo que había para rehacer');
+    ok(JSON.stringify(JSON.parse(localStorage.getItem('__db')).routines.r1.sessions)===saved0,'deshacer: nada se guarda hasta tocar Guardar');
+    const st=getComputedStyle(document.querySelector('.rt-ed-head')); ok(st.position==='sticky','deshacer: el encabezado con las flechas queda fijo al bajar');
+    txtBad('editor con deshacer'); }
   // ── el número del bloque sigue su posición al moverlo ──
   { switchView('admin'); adminGoRoutines(); await wait(600); editRoutine('r1'); await wait(500); S._routineCompare=false;
     const d=getOrderedSessionNames(S.editingRoutine)[0]; S._routineEditSession=d; renderMain(); await wait(300);

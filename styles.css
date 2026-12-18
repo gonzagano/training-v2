@@ -2432,3 +2432,11 @@ html{-webkit-tap-highlight-color:transparent}
 .set-t.sel{box-shadow:0 0 0 3px var(--accent-text)}
 .set-kg{width:84px;border:1.5px solid var(--accent-text);border-radius:10px;padding:10px 4px;text-align:center;font:800 17px var(--font-num);background:var(--bg2);color:var(--text)}
 .set-edit{background:none;border:0;color:var(--accent-text);font:600 13px var(--font-body);padding:2px 0 8px;cursor:pointer}
+
+/* ── Editor de rutinas: deshacer / rehacer, y encabezado siempre visible ── */
+.rt-ed-head{position:sticky;top:-16px;z-index:20;background:var(--bg);padding:16px 0 8px;margin-top:-16px}
+.rt-ed-head #routine-editor-name-span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (min-width:900px){.rt-ed-head{top:-32px;padding-top:32px;margin-top:-32px}}
+.rt-ur{display:flex;gap:6px;flex-shrink:0}
+.rt-ur-b{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border-radius:10px;border:1px solid var(--border2);background:var(--bg2);color:var(--text);cursor:pointer}
+.rt-ur-b:disabled{opacity:.35;cursor:default}

@@ -15528,7 +15528,51 @@ window.editPersonalRoutine = editPersonalRoutine;
 // Muestra el editor de rutinas SIEMPRE en la pantalla correcta: la ficha del atleta
 // puede estar abierta desde Atletas/Dashboard/Equipos (currentView distinto de 'admin'),
 // y ahí cambiar solo adminView no hacía nada hasta entrar al Panel Admin.
+// ── DESHACER / REHACER EN EL EDITOR DE RUTINAS ──
+// La rutina en edición vive en memoria hasta "Guardar": después de cada click o
+// cambio se compara con la última foto y, si cambió, la foto anterior pasa a la
+// pila de deshacer. Así cubre todos los botones del editor sin tocar cada uno.
+// Lo que empieza con "_" es estado de pantalla (bloque abierto, etc.), salvo _renames.
+const rtSnap = r => JSON.stringify(r, (k,v)=> (k[0]==='_' && k!=='_renames') ? undefined : v);
+function rtHistReset() { S._rtHist = {rid:S.editingRoutine?.id, past:[], future:[], cur:rtSnap(S.editingRoutine)}; }
+function rtHistCheck() {
+  if(S.adminView!=='routine_edit' || !S.editingRoutine) return;
+  const h = S._rtHist;
+  if(!h || h.rid!==S.editingRoutine.id) { rtHistReset(); return rtHistBtns(); }
+  const now = rtSnap(S.editingRoutine);
+  if(now!==h.cur) { h.past.push(h.cur); if(h.past.length>100) h.past.shift(); h.cur = now; h.future = []; }
+  rtHistBtns();
+}
+window.rtHistCheck = rtHistCheck;
+function rtHistBtns() {
+  const h = S._rtHist, u = document.getElementById('rt-undo'), r = document.getElementById('rt-redo');
+  if(u) u.disabled = !h?.past.length; if(r) r.disabled = !h?.future.length;
+}
+function rtHistGo(dir) {
+  rtHistCheck(); // por si quedó un cambio sin anotar
+  const h = S._rtHist; if(!h) return;
+  const from = dir<0 ? h.past : h.future, to = dir<0 ? h.future : h.past;
+  if(!from.length) return;
+  to.push(h.cur); h.cur = from.pop();
+  const opened = new Set(); Object.values(S.editingRoutine.sessions||{}).forEach(bs=>(bs||[]).forEach(b=>{ if(b._open) opened.add(b.id); }));
+  S.editingRoutine = JSON.parse(h.cur);
+  Object.values(S.editingRoutine.sessions||{}).forEach(bs=>(bs||[]).forEach(b=>{ if(opened.has(b.id)) b._open = true; })); // los bloques abiertos siguen abiertos
+  renderMain();
+  showToast(dir<0 ? 'Deshecho' : 'Rehecho');
+}
+function rtUndo() { rtHistGo(-1); }
+function rtRedo() { rtHistGo(1); }
+window.rtUndo = rtUndo; window.rtRedo = rtRedo;
+['click','change','drop'].forEach(ev=>document.addEventListener(ev, ()=>setTimeout(rtHistCheck, 0), true));
+document.addEventListener('keydown', e=>{
+  if(S.adminView!=='routine_edit' || !(e.ctrlKey||e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName||'')) return; // en un campo, el Ctrl+Z del propio campo
+  const k = e.key.toLowerCase();
+  if(k==='z' && !e.shiftKey) { e.preventDefault(); rtUndo(); }
+  else if(k==='y' || (k==='z' && e.shiftKey)) { e.preventDefault(); rtRedo(); }
+});
+
 function openRoutineEditorScreen() {
+  rtHistReset();
   S.currentView = 'admin';
   S.adminView = 'routine_edit';
   renderBottomBar();
@@ -15843,11 +15887,15 @@ function renderRoutineEditor() {
   const blocksHtml = blocks.map((b,bi)=>renderRoutineBlock(b,curSession,bi,blocks.length)).join('');
 
   return `
-  <div class="team-detail-header">
+  <div class="team-detail-header rt-ed-head">
     <button class="back-btn" data-back="routine-editor">‹</button>
     <div class="team-detail-title" style="flex:1;min-width:0">
       <span id="routine-editor-name-span" ondblclick="editRoutineEditorName(event)" title="Doble click para renombrar" style="cursor:text">${r.name}</span>
       <input id="routine-editor-name-inp" style="display:none;font-size:inherit;font-weight:inherit;background:var(--bg3);border:1px solid var(--border2);border-radius:var(--rxs);padding:4px 8px;color:var(--text);outline:none;font-family:inherit;width:100%" onblur="saveRoutineEditorName(this)" onkeydown="if(event.key==='Enter')this.blur()">
+    </div>
+    <div class="rt-ur">
+      <button type="button" id="rt-undo" class="rt-ur-b" onclick="rtUndo()" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" ${S._rtHist?.past.length?'':'disabled'}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button type="button" id="rt-redo" class="rt-ur-b" onclick="rtRedo()" title="Rehacer (Ctrl+Y)" aria-label="Rehacer" ${S._rtHist?.future.length?'':'disabled'}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleX(-1)"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     </div>
     <button class="abtn abtn-p" onclick="saveRoutineToFirestore()">Guardar</button>
   </div>
