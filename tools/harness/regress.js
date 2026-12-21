@@ -1229,6 +1229,22 @@
     // dejar todo como estaba para las pruebas que siguen
     localStorage.setItem('__db',before); const D0=JSON.parse(before); S.teams=splitArchived(Object.entries(D0.teams).map(([id,t])=>({id,...t})));
     S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; S.teamView=null; await ensureAdminAthletes(); }
+  // ── archivar un atleta individual: sin acceso y fuera de las listas, sin borrar nada; "Dar de alta" lo devuelve ──
+  { const before=localStorage.getItem('__db'); await ensureAdminAthletes();
+    const p0=JSON.stringify(JSON.parse(before).personal?.u0||null);
+    switchView('atletas'); await wait(800); openAtleta('u0','perfil'); await wait(1200);
+    ok(!!document.getElementById('ath-archive'),'ficha: botón "Archivar atleta"');
+    document.getElementById('ath-archive').click(); await wait(300);
+    ok(/no va a poder entrar/.test(document.getElementById('confirm-modal-body')?.textContent||''),'archivar atleta: avisa que pierde el acceso');
+    confirmModalConfirm(); await wait(1200);
+    let D=JSON.parse(localStorage.getItem('__db'));
+    ok(D.users.u0.accessPaused===true&&!D.users.u0.pausedByTeam&&JSON.stringify(D.personal?.u0||null)===p0,'archivar atleta: acceso pausado y sus datos intactos');
+    ok(S.currentView==='atletas'&&!S.atletaView&&!S.adminAthletes.some(a=>a.uid==='u0')&&!document.querySelector('#atletas-list [onclick*="u0"]'),'archivar atleta: vuelve a Atletas y ya no aparece en la lista');
+    const sec=document.getElementById('ath-arch');
+    ok(!!sec&&/Archivados \(1\)/.test(sec.querySelector('summary').textContent)&&sec.querySelectorAll('.tm-arch-p').length===1,'atletas: sección "Archivados" con el atleta');
+    sec.querySelector('button').click(); await wait(800); D=JSON.parse(localStorage.getItem('__db'));
+    ok(!D.users.u0.accessPaused&&!D.users.u0.archivedAt&&S.adminAthletes.some(a=>a.uid==='u0')&&!document.getElementById('ath-arch')&&!!document.querySelector('#atletas-list [onclick*="u0"]'),'dar de alta: vuelve a la lista con su acceso');
+    localStorage.setItem('__db',before); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
   // ── multi-entrenador, paso 1: todo lo del profe queda marcado con su espacio (y lo nuevo nace marcado) ──
   { const sp=mySpaceId(); ok(sp==='sp-'+S.user.uid,'espacio: el del profe es sp-<su uid>');
     const D=JSON.parse(localStorage.getItem('__db')); delete D.teams.t1.spaceId; delete D.users.u1.spaceId; delete D.routines.r1.spaceId; localStorage.setItem('__db',JSON.stringify(D));

@@ -9051,6 +9051,48 @@ function reactivateAsIndependent(uid) {
   }});
 }
 window.reactivateAsIndependent = reactivateAsIndependent;
+// Archivar un atleta (dejó de entrenar con vos): mismo acceso pausado que un equipo archivado,
+// pero sin pausedByTeam. No se borra nada; vuelve con "Dar de alta" desde Atletas → Archivados.
+function archiveAthlete(uid) {
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid); if(!a) return;
+  showConfirmModal({message:`¿Archivar a ${a.name||a.email}? Deja de aparecer en tus listas y no va a poder entrar a la app hasta que lo des de alta. No se borra nada.`,
+    confirmLabel:'Archivar', danger:true, onConfirm: async () => {
+      showToast('Archivando…');
+      try {
+        const at = todayLocal();
+        await updateDocSafe(doc(db,'users',uid), {accessPaused:true, archivedAt:at});
+        a.accessPaused = true; a.archivedAt = at;
+        S.adminAthletes = S.adminAthletes.filter(x=>x.uid!==uid);
+        if(S.dashAthletes) S.dashAthletes = S.dashAthletes.filter(x=>x.uid!==uid);
+        S.pausedAthletes = [...(S.pausedAthletes||[]).filter(x=>x.uid!==uid), a];
+        S._teamSet = null;
+        const tab = activeNavTab();
+        switchView(tab==='admin' ? 'atletas' : tab);
+        showToast('✓ '+(a.name||'Atleta')+' archivado');
+      } catch(e) { showToast('No se pudo archivar: '+(e.message||e)); }
+    }});
+}
+async function reactivateAthlete(uid) {
+  const a = (S.pausedAthletes||[]).find(x=>x.uid===uid); if(!a) return;
+  showToast('Dando de alta…');
+  try {
+    await updateDocSafe(doc(db,'users',uid), {accessPaused:deleteField(), pausedByTeam:deleteField(), archivedAt:deleteField()});
+    delete a.accessPaused; delete a.pausedByTeam; delete a.archivedAt;
+    S.pausedAthletes = S.pausedAthletes.filter(x=>x.uid!==uid);
+    S.adminAthletes = [...(S.adminAthletes||[]), a]; S.dashAthletes = null; S._teamSet = null;
+    renderMain(); showToast('✓ '+(a.name||'Atleta')+' dado de alta');
+  } catch(e) { showToast('No se pudo dar de alta: '+(e.message||e)); }
+}
+// Archivados de a uno (y pausados de un equipo que ya no existe, que si no quedarían en ningún lado).
+function archivedAthletesHtml() {
+  const teamIds = new Set((S.archivedTeams||[]).map(t=>t.id));
+  const list = (S.pausedAthletes||[]).filter(a=>!teamIds.has(a.pausedByTeam)).sort((x,y)=>(x.name||x.email||'').localeCompare(y.name||y.email||''));
+  if(!list.length) return '';
+  return `<details class="tm-arch" id="ath-arch"${S._athArchOpen?' open':''} ontoggle="S._athArchOpen=this.open"><summary>Archivados (${list.length})</summary>
+    <div class="tm-arch-pl">${list.map(a=>`<div class="tm-arch-p"><span>${escHtml(a.name||a.email)}${a.archivedAt?` <small>· desde el ${rpDate(a.archivedAt)}</small>`:''}</span><button class="abtn" onclick="reactivateAthlete('${a.uid}')">Dar de alta</button></div>`).join('')}</div>
+  </details>`;
+}
+window.archiveAthlete = archiveAthlete; window.reactivateAthlete = reactivateAthlete; window.archivedAthletesHtml = archivedAthletesHtml;
 // ── Invitar jugadores (paso 4): un código por equipo; "Cambiar código" deja sin efecto el anterior ──
 const INVITE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I, que se confunden al dictarlos
 function newInviteCode(team) {
@@ -11298,7 +11340,7 @@ function renderAtletas() {
 
   const individuals = (S.adminAthletes || []).filter(a => a.athleteType === 'individual');
   if (!individuals.length) {
-    return html + `<div class="empty-state">No hay atletas individuales registrados todavía.</div>`;
+    return html + `<div class="empty-state">No hay atletas individuales registrados todavía.</div>` + archivedAthletesHtml();
   }
   // La fila trae wellness y carga de cada atleta: se cargan una vez y quedan
   // en memoria (si falla la lectura, igual se muestra la lista sin esos datos).
@@ -11318,7 +11360,7 @@ function renderAtletas() {
   if (sports.length > 1) {
     html += `<div class="dash-filters"><button class="chip-btn ${!S.atletasSport?'on':''}" onclick="setAtletasSport(null)">Todos (${individuals.length})</button>${sports.map(sp=>`<button class="chip-btn ${S.atletasSport===sp?'on':''}" onclick="setAtletasSport('${sp.replace(/'/g,"\'")}')">${sportIconHtml(sp,14)}${sp} (${individuals.filter(a=>sportOf(a)===sp).length})</button>`).join('')}</div>`;
   }
-  html += `<div id="atletas-list">${renderAtletasList(individuals)}</div>`;
+  html += `<div id="atletas-list">${renderAtletasList(individuals)}</div>` + archivedAthletesHtml();
   return html;
 }
 function renderAtletasList(individuals) {
@@ -12170,6 +12212,7 @@ function renderPerfilTab(a) {
         </select>
       </label>`:''}
       ${a.email?`<div class="pf-f pf-wide"><span>Acceso</span><div class="pf-row" style="justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13px;color:var(--text2);overflow-wrap:anywhere">${escHtml(a.email)}</span><button class="abtn" onclick="sendAthletePasswordMail('${uid}')">Mandar link de contraseña</button></div></div>`:''}
+      <div class="pf-f pf-wide"><span>Estado</span><div class="pf-row" style="justify-content:space-between;align-items:center;gap:8px"><span style="font-size:13px;color:var(--text2)">De alta</span><button class="abtn abtn-d" id="ath-archive" onclick="archiveAthlete('${uid}')">Archivar atleta</button></div></div>
     </div>
   </div>`;
   const secHealth = (()=>{
