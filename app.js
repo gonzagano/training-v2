@@ -2226,22 +2226,28 @@ function getWeekHeaderLabel() {
 }
 window.getWeekHeaderLabel = getWeekHeaderLabel;
 
-// ── REPASAR OTRAS SEMANAS DE LA RUTINA (solo atleta individual) ───────────
+// ── MIRAR OTRAS SEMANAS DE LA RUTINA (individual o de equipo) ─────────────
 // Nunca toca S.startDate ni S.currentWeek reales — es puramente "qué semana
 // estoy MIRANDO", separado del progreso real (que sigue su curso solo, según
 // la fecha). Antes la única forma de ver otra semana era el selector de
 // "Semana actual" en Ajustes, que en realidad CORRÍA la fecha de inicio real
 // del programa — mezclaba "repasar" con "mover mi plan", que es justo lo que
-// no se quería. Solo para atletas individuales: los de equipo no planifican
-// semana a semana con tanta anticipación, así que no hace falta.
+// no se quería. Los días sueltos de un equipo (fromTeam) no cambian por semana:
+// ahí no hay nada que recorrer.
+function canBrowseWeeks() { return !S.isAdmin && !!S.assignedRoutine && !S.assignedRoutine.fromTeam; }
 function getRoutineWeek() {
   return S._routineViewWeek || S.currentWeek;
 }
 window.getRoutineWeek = getRoutineWeek;
 
+// Primera y última semana (absolutas) de la rutina actual; si ya se pasó de la duración, llega hasta hoy.
+function routineWeekBounds() {
+  const first = getCurrentPhaseStartWeek(S.userData);
+  return {first, last: Math.max(first + getRoutineDurationWeeks(S.assignedRoutine) - 1, S.currentWeek)};
+}
 function browseRoutineWeek(delta) {
-  const base = S._routineViewWeek || S.currentWeek;
-  const target = Math.max(1, base + delta);
+  const {first, last} = routineWeekBounds();
+  const target = Math.min(last, Math.max(first, Math.max(first, getRoutineWeek()) + delta));
   S._routineViewWeek = (target === S.currentWeek) ? null : target;
   renderAll();
 }
@@ -2786,7 +2792,8 @@ function switchView(v) {
   resetAdminNavState();
   S._navSeq = (S._navSeq||0)+1;
   if (v!=='wellness') S.wellnessViewDate=null; // siempre vuelve a "hoy" al reingresar
-  if (v==='session') { S.rmCalcTabActive=false; S._routineViewWeek=null; } // Mi Rutina siempre entra por hoy, día y semana reales — nunca donde había quedado repasando
+  S._routineViewWeek=null; // toda sección entra por la semana real (Inicio también la usa para "Sesión de hoy"), nunca donde había quedado mirando
+  if (v==='session') S.rmCalcTabActive=false;
   S.currentView=v;
   renderBottomBar();
   renderAll();
@@ -3648,16 +3655,16 @@ function renderSession() {
   const isBrowsingWeek = !!S._routineViewWeek;
   const header = `<div class="page-header">
     <div class="page-title">${sessionLabel}</div>
-    <div class="page-subtitle">${isBrowsingWeek ? 'Repasando semana '+getRoutineWeek() : getWeekHeaderLabel(true)+' · '+new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}</div>
+    <div class="page-subtitle">${isBrowsingWeek ? 'Mirando la semana '+toRoutineRelativeWeek(getRoutineWeek(), S.userData) : getWeekHeaderLabel(true)+' · '+new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}</div>
     ${!S.isAdmin && isPrWeek(S.assignedRoutine, toRoutineRelativeWeek(getRoutineWeek(), S.userData))?`<span class="pr-chip">${PR_STAR}Semana de récords</span>`:''}
   </div>`;
-  // Repasar otras semanas — solo el atleta individual, nunca de equipo ni
-  // admin (ver comentario en getRoutineWeek). No mueve nada real: solo
-  // cambia qué semana se está mirando en esta pantalla.
-  const weekBrowser = (!S.isAdmin && !isTeamAthlete()) ? `<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:-6px 0 16px">
-    <button class="abtn" onclick="browseRoutineWeek(-1)" title="Semana anterior">‹</button>
-    <span style="font-size:13px;font-weight:700;color:${isBrowsingWeek?'var(--accent-text)':'var(--text3)'}">Semana ${getRoutineWeek()}${isBrowsingWeek?' · repasando':''}</span>
-    <button class="abtn" onclick="browseRoutineWeek(1)" title="Semana siguiente">›</button>
+  // Mirar otras semanas (ver comentario en getRoutineWeek). No mueve nada real: solo
+  // cambia qué semana se está mirando en esta pantalla. "Semana 2 de 4", como en Inicio y en la ficha.
+  const wb = canBrowseWeeks() ? routineWeekBounds() : null, wRel = toRoutineRelativeWeek(getRoutineWeek(), S.userData), wDur = getRoutineDurationWeeks(S.assignedRoutine);
+  const weekBrowser = wb ? `<div id="week-browser" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin:-6px 0 16px">
+    <button class="abtn" onclick="browseRoutineWeek(-1)" title="Semana anterior" aria-label="Semana anterior" ${getRoutineWeek()<=wb.first?'disabled style="opacity:.35"':''}>‹</button>
+    <span style="font-size:13px;font-weight:700;color:${isBrowsingWeek?'var(--accent-text)':'var(--text3)'}">Semana ${wRel}${wDur>=wRel?' de '+wDur:''}</span>
+    <button class="abtn" onclick="browseRoutineWeek(1)" title="Semana siguiente" aria-label="Semana siguiente" ${getRoutineWeek()>=wb.last?'disabled style="opacity:.35"':''}>›</button>
     ${isBrowsingWeek?`<button class="abtn" onclick="resetRoutineWeekView()">Volver a hoy</button>`:''}
   </div>` : '';
   if (!blocks.length) {

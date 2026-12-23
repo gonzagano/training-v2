@@ -225,6 +225,27 @@
     ok(!document.getElementById('exrow-x1'),'atleta: el bloque que empieza la semana que viene no aparece en esta');
     browseRoutineWeek(1); await wait(400); ok(!!document.getElementById('exrow-x1'),'atleta: en la semana siguiente sí aparece');
     resetRoutineWeekView(); delete blk.fromWeek; renderMain(); await wait(200); txtBad('semanas de bloques (atleta)'); }
+  // ── el atleta de EQUIPO recorre las semanas de su rutina con las flechas (antes solo el individual) ──
+  { ok(isTeamAthlete(),'semanas: esta prueba corre con un atleta de equipo');
+    switchView('session'); await wait(300); S.currentSession='Día 1'; renderAll(); await wait(300);
+    const wbr=()=>document.getElementById('week-browser'), btn=i=>wbr()?.querySelectorAll('button')[i], cur=S.currentWeek, rel=toRoutineRelativeWeek(cur,S.userData);
+    ok(new RegExp('Semana '+rel+' de 4').test(wbr()?.innerText||''),'semanas: el de equipo ve las flechas y "Semana '+rel+' de 4" ('+(wbr()?.innerText||'no está')+')');
+    if(wbr()){
+      // reemplazo dentro del bloque: x1 hasta la semana 3 y otro ejercicio, en su lugar, desde la 4
+      const cat=S.assignedRoutine.sessions['Día 1'].flatMap(b=>b.categories).find(c=>c.exercises.some(e=>e.id==='x1')), i=cat.exercises.findIndex(e=>e.id==='x1'), x1=cat.exercises[i];
+      x1.untilWeek=3; cat.exercises.splice(i+1,0,{...JSON.parse(JSON.stringify(x1)),id:'x1b',name:'Prensa de prueba',libId:null,untilWeek:undefined,fromWeek:4});
+      const h0=JSON.stringify(db().personal.u1.history);
+      for(let k=0;k<8&&!btn(1).disabled;k++){ btn(1).click(); await wait(200);
+        const r=toRoutineRelativeWeek(getRoutineWeek(),S.userData); ok(!!document.getElementById('exrow-x1')===(r<4)&&!!document.getElementById('exrow-x1b')===(r>=4),'semanas: en la '+r+' ve el ejercicio que corresponde'); }
+      ok(/Semana 4 de 4/.test(wbr().innerText)&&btn(1).disabled,'semanas: llega hasta la última de la rutina y ahí frena ('+wbr().innerText+')'); txtBad('semana 4 (atleta de equipo)');
+      for(let k=0;k<8&&!btn(0).disabled;k++){ btn(0).click(); await wait(200); }
+      ok(/Semana 1 de 4/.test(wbr().innerText)&&btn(0).disabled,'semanas: para atrás llega hasta la 1');
+      ok(S.currentWeek===cur&&JSON.stringify(db().personal.u1.history)===h0,'semanas: mirar otras semanas no mueve la real ni guarda nada');
+      switchView('dashboard'); await wait(300); ok(getRoutineWeek()===cur&&new RegExp('Semana '+rel+' de 4').test(document.querySelector('.home-hero')?.innerText||''),'semanas: Inicio sigue en la semana real aunque haya quedado mirando otra');
+      cat.exercises.splice(i+1,1); delete x1.untilWeek;
+      // los días sueltos del equipo no cambian por semana: sin flechas
+      const keep=S.assignedRoutine; S.assignedRoutine={...keep,id:null,fromTeam:true}; switchView('session'); await wait(300); ok(!wbr(),'semanas: sin rutina asignada (días del equipo) no hay flechas');
+      S.assignedRoutine=keep; renderAll(); await wait(200); } }
   // ── inicio: sin wellness hoy, "Completar wellness" arriba de todo; racha de días seguidos ──
   { const td=todayLocal(), keep=S.wellness[td]; const dAgo=n=>{const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-n); return toLocalDateStr(d);};
     const full=JSON.parse(JSON.stringify(Object.values(S.wellness).find(w=>getWellnessScore(w).allFilled)||null));
