@@ -12659,13 +12659,16 @@ document.addEventListener('click', ()=>closeWeekMenu());
 window.toggleWeekMenu=toggleWeekMenu; window.closeWeekMenu=closeWeekMenu;
 
 // Cambiar la semana REAL del atleta (lo que él ve en su celular) pide confirmación.
+// El número que se avisa es el de su rutina ("Semana 2 de 4"), como lo ven los dos en pantalla.
 function confirmShiftRealWeek(uid, delta, realWeek) {
-  const target = Math.max(1, realWeek+delta);
-  if(target===realWeek) return;
-  showConfirmModal({title:'Cambiar la semana real', message:'El atleta va a ver la Semana '+target+' en su celular.', confirmLabel:'Cambiar', onConfirm:()=>adminSetRealRoutineWeek(uid, target)});
+  const a = S.adminAthletes?.find(x=>x.uid===uid);
+  const target = Math.max(getCurrentPhaseStartWeek(a), realWeek+delta);
+  if(target===realWeek) { showToast('Ya está en la primera semana de la rutina'); return; }
+  showConfirmModal({title:'Cambiar la semana real', message:'El atleta va a ver la Semana '+toRoutineRelativeWeek(target, a)+' en su celular.', confirmLabel:'Cambiar', onConfirm:()=>adminSetRealRoutineWeek(uid, target)});
 }
 function markWeekAsCurrent(uid, week) {
-  showConfirmModal({title:'Marcar como actual', message:'El atleta va a ver la Semana '+week+' en su celular.', confirmLabel:'Marcar', onConfirm:()=>adminSetRealRoutineWeek(uid, week)});
+  const a = S.adminAthletes?.find(x=>x.uid===uid);
+  showConfirmModal({title:'Marcar como actual', message:'El atleta va a ver la Semana '+toRoutineRelativeWeek(week, a)+' en su celular.', confirmLabel:'Marcar', onConfirm:()=>adminSetRealRoutineWeek(uid, week)});
 }
 window.confirmShiftRealWeek=confirmShiftRealWeek; window.markWeekAsCurrent=markWeekAsCurrent;
 
@@ -14924,6 +14927,7 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
   const a = S.adminAthletes.find(x=>x.uid===uid) || (S.viewingAthlete?.uid===uid ? S.viewingAthlete.userData : null);
   const update = { assignedRoutine: routineId||null };
   const hist = Array.isArray(a?.routineAssignmentHistory) ? [...a.routineAssignmentHistory] : [];
+  let daysOnly = false;
 
   if(routineId) {
     const effectiveStart = startDate||today;
@@ -14967,14 +14971,20 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
       });
     }
 
+    // Misma rutina y misma fecha = solo cambió los días de gimnasio: sigue el mismo
+    // tramo, en la semana en que estaba (antes se duplicaba como otra planificación).
+    const last = hist[hist.length-1];
+    daysOnly = !!last && a.assignedRoutine===routineId && last.routineId===routineId && last.startDate===effectiveStart;
+    if(daysOnly) hist[hist.length-1] = {...last, trainingWeekdays: trainingWeekdays||[]};
+
     // Congelar el tramo saliente (si había uno) con un snapshot de la
     // rutina como estaba hasta ahora — antes de agregar el tramo nuevo.
-    if(hist.length && !hist[hist.length-1].routineSnapshot) {
+    if(!daysOnly && hist.length && !hist[hist.length-1].routineSnapshot) {
       const outgoingRoutine = S.routines.find(r=>r.id===hist[hist.length-1].routineId);
       if(outgoingRoutine) hist[hist.length-1] = {...hist[hist.length-1], routineSnapshot: JSON.parse(JSON.stringify(outgoingRoutine))};
     }
     const newRoutine = S.routines.find(r=>r.id===routineId);
-    hist.push({
+    if(!daysOnly) hist.push({
       routineId, routineName: newRoutine?.name||'Rutina', startDate: effectiveStart, startWeek,
       durationWeeks: getRoutineDurationWeeks(newRoutine), trainingWeekdays: trainingWeekdays||[],
       continuesFromRoutineId: isContinuation ? (a?.assignedRoutine||null) : null,
@@ -14983,7 +14993,7 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
   } else if(currentPause(a)) update.routinePauses = closePauses(a.routinePauses, today);
   update.trainingWeekdays = routineId ? (trainingWeekdays||[]) : [];
   await setDoc(doc(db,'users',uid), update, {merge:true});
-  if(routineId && hist.length>=2) {
+  if(routineId && !daysOnly && hist.length>=2) {
     try { await archiveOutgoingOverlap(uid, hist.length-2, hist[hist.length-1].startWeek, hist[hist.length-1].startDate); }
     catch(e) { console.error('No se pudo archivar lo de la planificación anterior', e); }
   }
@@ -15207,14 +15217,14 @@ window.resetRoutineWeekPreview = resetRoutineWeekPreview;
 // adjustAthleteRoutineWeek (que ahora es solo vista), esto sí reescribe la
 // fecha ancla a propósito, para cuando la semana real quedó mal (por
 // ejemplo, por un click viejo de antes de que existiera la vista segura).
-// Corrige trainingStartDate (el ancla real que define "Semana N") — y si
-// hay historial de planificaciones encadenadas, recalcula el startWeek de
-// cada tramo relativo a la fecha ancla nueva, para que la fila de
-// progresión que le toca a cada semana no quede desalineada.
+// Corrige SOLO trainingStartDate (el ancla real que define "Semana N"). El
+// startWeek de cada tramo no se toca: si se recalculaba con el ancla nueva, el
+// corrimiento se anulaba (marcar la 4 seguía mostrando la 3) y las cargas
+// (guardadas por semana absoluta) quedaban en otro tramo.
 async function adminSetRealRoutineWeek(uid, week) {
   const a = S.adminAthletes?.find(x=>x.uid===uid);
   if(!a) return;
-  const w = Math.max(1, week);
+  const w = Math.max(getCurrentPhaseStartWeek(a), week); // antes de su rutina actual, las semanas son de la anterior
   const base = new Date(); base.setHours(0,0,0,0);
   // Desde el lunes de esta semana: si no, la semana cambiaba el día en que se marcó (ej. los miércoles).
   base.setDate(base.getDate() - mondayIndex(base));
@@ -15224,14 +15234,11 @@ async function adminSetRealRoutineWeek(uid, week) {
   const newAnchor = toLocalDateStr(base);
   try {
     const update = { trainingStartDate: newAnchor };
-    if(Array.isArray(a.routineAssignmentHistory) && a.routineAssignmentHistory.length) {
-      update.routineAssignmentHistory = a.routineAssignmentHistory.map(ph=>({...ph, startWeek: athleteWeekOn({trainingStartDate:newAnchor, routinePauses:a.routinePauses}, ph.startDate)}));
-    }
     await setDoc(doc(db,'users',uid), update, {merge:true});
     Object.assign(a, update);
     if(S.viewingAthlete?.uid===uid) Object.assign(S.viewingAthlete.userData, update);
     if(S._routineWeekPreview) delete S._routineWeekPreview[uid];
-    showToast('✓ Semana real corregida a Semana '+w);
+    showToast('✓ Semana real corregida a Semana '+toRoutineRelativeWeek(w, a));
     renderMain();
   } catch(e) { showToast('Error al corregir'); }
 }

@@ -1245,6 +1245,26 @@
     sec.querySelector('button').click(); await wait(800); D=JSON.parse(localStorage.getItem('__db'));
     ok(!D.users.u0.accessPaused&&!D.users.u0.archivedAt&&S.adminAthletes.some(a=>a.uid==='u0')&&!document.getElementById('ath-arch')&&!!document.querySelector('#atletas-list [onclick*="u0"]'),'dar de alta: vuelve a la lista con su acceso');
     localStorage.setItem('__db',before); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
+  // ── marcar / adelantar / retroceder la semana real: muestra la elegida, con una o con dos planificaciones ──
+  { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };
+    const D1=JSON.parse(before), h=D1.users.u0.routineAssignmentHistory[0], r1=h.routineId;
+    Object.assign(D1.users.u0,{assignedRoutine:r1,trainingStartDate:day(-38),routineAssignedDate:day(-10),routineAssignmentHistory:[{...h,startDate:day(-38),startWeek:1,routineSnapshot:D1.routines[r1]},{...h,startDate:day(-10),startWeek:5}]}); delete D1.users.u0.routinePauses;
+    D1.personal.u0.history={_sessionLogs:[],'w4-Día 1':{date:day(-14),done:true,exercises:{x1:{load:'70',checked:true}}},'w5-Día 1':{date:day(-9),done:true,exercises:{x1:{load:'80',checked:true}}}};
+    localStorage.setItem('__db',JSON.stringify(D1)); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; S._routineWeekPreview={}; await ensureAdminAthletes(); switchView('atletas'); await wait(800);
+    const U=u=>JSON.parse(localStorage.getItem('__db')).users[u], title=()=>document.querySelector('.wk-t')?.innerText||'', conf=()=>document.getElementById('confirm-modal-body').textContent;
+    for(const u of ['u1','u0']) { openAtleta(u,'rutina'); await wait(1200); const first=getCurrentPhaseStartWeek(U(u)), sw=JSON.stringify(U(u).routineAssignmentHistory);
+      for(const n of [4,3,1,2]) { jumpRoutineWeekPreview(u, first+n-1); await wait(150); const b=[...document.querySelectorAll('.wk-acts button')].find(x=>x.textContent==='Marcar como actual'); if(!b) { ok(false,'marcar semana: está el botón ('+u+', '+n+')'); continue; }
+        b.click(); await wait(150); ok(new RegExp('Semana '+n+' en su').test(conf()),'marcar semana: avisa el número de su rutina ('+conf()+')'); confirmModalConfirm(); await wait(350);
+        ok(new RegExp('^Semana '+n+' de 4').test(title())&&toRoutineRelativeWeek(athleteWeekOn(U(u)),U(u))===n,'marcar semana: '+u+' marcada la '+n+' muestra la '+n+' ('+title()+')'); }
+      confirmShiftRealWeek(u,1,first+1); confirmModalConfirm(); await wait(350); ok(/^Semana 3 de 4/.test(title()),'adelantar la semana real: '+u+' de la 2 a la 3 ('+title()+')');
+      confirmShiftRealWeek(u,-1,first+2); confirmModalConfirm(); await wait(350); ok(/^Semana 2 de 4/.test(title()),'retroceder la semana real: '+u+' de la 3 a la 2 ('+title()+')');
+      ok(JSON.stringify(U(u).routineAssignmentHistory)===sw,'marcar semana: no mueve el inicio de sus planificaciones ('+u+')'); }
+    { const a=S.adminAthletes.find(x=>x.uid==='u0'), H=a._personal.history;
+      ok(getPhaseSessionRecord(a,H,5,'Día 1')?.exercises.x1.load==='80'&&getPastPhaseSessionRecord(a,H,0,4,'Día 1')?.exercises.x1.load==='70','marcar semana: cada carga sigue en su planificación y su semana');
+      await adminSetRealRoutineWeek('u0',1); await wait(300); ok(/^Semana 1 de 4/.test(title())&&athleteWeekOn(U('u0'))===5,'marcar semana: no retrocede más allá del inicio de la rutina actual');
+      await adminSetRealRoutineWeek('u0',8); await writeRoutineAssignment('u0',r1,[1,3,4],U('u0').routineAssignedDate); await wait(200); renderMain();
+      ok(/^Semana 4 de 4/.test(title())&&U('u0').routineAssignmentHistory.length===2&&U('u0').trainingWeekdays.join()==='1,3,4','días de gimnasio: cambiarlos no mueve la semana ni duplica la planificación'); }
+    localStorage.setItem('__db',before); S._routineWeekPreview={}; S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
   // ── pausar la rutina (lesión): la semana se congela, reanudar sigue en la misma, y entrenar la saca sola ──
   { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };
     const DU=()=>JSON.parse(localStorage.getItem('__db')).users.u0, D1=JSON.parse(before);
