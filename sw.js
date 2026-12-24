@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gmetrics-20261223-99134ba';
+const CACHE_NAME = 'gmetrics-20261224-63a2ca8';
 // app.js y styles.css NO van acá: se guardan solos la primera vez que se piden, con su
 // ?v= de la versión (bajarlos también sin ?v= era 1,1 MB de más que nunca se usaba).
 const APP_SHELL = [

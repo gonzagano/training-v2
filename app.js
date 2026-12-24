@@ -1355,7 +1355,7 @@ onAuthStateChanged(auth, async (user) => {
       // reasignar una rutina nueva (ver getCurrentPhaseStartWeek). Si no
       // existe todavía (cuenta vieja, o primerísima rutina) cae en
       // routineAssignedDate — mismo comportamiento de siempre.
-      S.currentWeek = computeWeekFromDate(S.userData.trainingStartDate || S.userData.routineAssignedDate);
+      S.currentWeek = athleteWeekOn(S.userData);
     } else if (S.startDate) {
       S.currentWeek = computeWeekFromDate(S.startDate);
     }
@@ -1379,6 +1379,7 @@ onAuthStateChanged(auth, async (user) => {
       saveToFirestore();
     }
   } catch(e) { console.error('No se pudo recuperar la copia de respaldo', e); }
+  if (!S.isAdmin && resumeIfTrained(user.uid, S.userData, S.history)) S.currentWeek = athleteWeekOn(S.userData);
 
   // Biblioteca de ejercicios y videos: son recursos COMPARTIDOS de todo el
   // gimnasio (un solo admin, un solo set de ejercicios/videos) — viven en un
@@ -2056,7 +2057,7 @@ function editorWeeksCount(r) {
   const st = (S._cmp && S._cmp.rid===r.id) ? S._cmp : {};
   let n = Math.max(1, getRoutineDurationWeeks(r), st.cur||0, st.week||0);
   (S.adminAthletes||[]).forEach(a=>{
-    if(a.assignedRoutine===r.id && a.routineAssignedDate) n = Math.max(n, toRoutineRelativeWeek(computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate), a));
+    if(a.assignedRoutine===r.id && a.routineAssignedDate) n = Math.max(n, toRoutineRelativeWeek(athleteWeekOn(a), a));
   });
   return n;
 }
@@ -2117,12 +2118,90 @@ window.sortEvalRecsByDate=sortEvalRecsByDate;
 // vez) cae el día que el admin eligió en el calendario.
 function computeWeekOfDate(anchorDate, targetDate) {
   if(!anchorDate || !targetDate) return 1;
+  return Math.max(1, rawWeekOfDate(anchorDate, targetDate));
+}
+window.computeWeekOfDate = computeWeekOfDate;
+// La misma cuenta sin el tope en 1: una fecha anterior al ancla da 0 o menos.
+function rawWeekOfDate(anchorDate, targetDate) {
   const start = new Date(anchorDate+'T00:00:00');
   const target = new Date(targetDate+'T00:00:00');
   const diffDays = Math.floor((target-start)/86400000);
-  return Math.max(1, Math.floor(diffDays/7)+1);
+  return Math.floor(diffDays/7)+1;
 }
-window.computeWeekOfDate = computeWeekOfDate;
+
+// ── PAUSA DE RUTINA (lesión, viaje…) ───────────────────────────────────────
+// users/{uid}.routinePauses = [{from, to}] ('YYYY-MM-DD'; sin `to` = sigue en pausa).
+// Las semanas entre `from` y `to` no cuentan: al reanudar sigue en la misma semana.
+function pausedWeeks(pauses, anchorDate, date) {
+  return (pauses||[]).reduce((n,p)=> p.from<date
+    ? n + rawWeekOfDate(anchorDate, p.to && p.to<date ? p.to : date) - rawWeekOfDate(anchorDate, p.from) : n, 0);
+}
+// Semana ABSOLUTA de un atleta en una fecha (hoy por defecto), sin contar lo que estuvo en pausa.
+function athleteWeekOn(u, date = todayLocal()) {
+  const anchor = u?.trainingStartDate || u?.routineAssignedDate;
+  return anchor ? Math.max(1, rawWeekOfDate(anchor, date) - pausedWeeks(u.routinePauses, anchor, date)) : 1;
+}
+window.athleteWeekOn = athleteWeekOn;
+function currentPause(u) { return (u?.assignedRoutine && (u.routinePauses||[]).find(p=>!p.to)) || null; }
+window.currentPause = currentPause;
+const closePauses = (pauses, date) => (pauses||[]).map(p=> p.to ? p : {...p, to: date<p.from ? p.from : date});
+const pauseDateTxt = d => new Date(d+'T00:00:00').toLocaleDateString('es-AR',{day:'numeric',month:'long'});
+// Fechas (de menor a mayor) en que registró algo de la rutina, desde la semana minWeek.
+function routineTrainedDates(history, minWeek = 1) {
+  return Object.entries(history||{}).filter(([k,r])=>{ const m = /^w(\d+)-/.exec(k);
+    return m && +m[1]>=minWeek && r?.date && (r.done || Object.values(r.exercises||{}).some(e=>e && (e.checked || e.load || e.rpe)));
+  }).map(([,r])=>String(r.date).slice(0,10)).sort();
+}
+// Relee las pausas antes de escribir: el atleta y el profe pueden tocarlas cada uno desde su equipo.
+async function saveRoutinePauses(uid, change) {
+  const ref = doc(db,'users',uid), snap = await getDoc(ref);
+  const next = change(snap.data()?.routinePauses||[]);
+  await updateDocSafe(ref, {routinePauses: next});
+  const has = l => (l||[]).find(x=>x.uid===uid);
+  (S.isAdmin ? [has(S.adminAthletes), has(S.dashAthletes), S.viewingAthlete?.uid===uid ? S.viewingAthlete.userData : null] : [S.userData])
+    .forEach(x=>{ if(x) x.routinePauses = next; });
+}
+// Volvió a entrenar la rutina y nadie sacó la pausa: termina el día en que registró algo. Completar
+// una semana anterior a la pausada no cuenta. Si no se pudo guardar, se reintenta al volver a entrar.
+function resumeIfTrained(uid, u, history) {
+  const p = currentPause(u);
+  const day = p && routineTrainedDates(history, athleteWeekOn(u)).find(d=>d>p.from);
+  if(!day) return false;
+  u.routinePauses = closePauses(u.routinePauses, day);
+  document.querySelectorAll('.rt-paused').forEach(e=>e.remove());
+  saveRoutinePauses(uid, ps=>closePauses(ps, day)).then(()=>showToast('✓ Rutina reanudada')).catch(e=>console.error('No se pudo sacar la pausa', e));
+  return true;
+}
+window.resumeIfTrained = resumeIfTrained;
+// El profe la pone desde la ficha, con la fecha en que dejó de entrenar.
+async function pauseRoutine(uid) {
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid); if(!a || currentPause(a)) return;
+  const today = todayLocal(), trained = routineTrainedDates(a._personal?.history).pop() || '';
+  const min = [getCurrentPhase(a)?.startDate || a.routineAssignedDate || '', trained, ...(a.routinePauses||[]).map(p=>p.to||'')].sort().pop();
+  let from = today;
+  for(;;) {
+    from = (await askText({title:'Pausar rutina', confirmLabel:'Pausar', fields:[{label:'¿Desde qué día no entrena?', type:'date', value:from}]}))?.[0];
+    if(!from) return;
+    if(from<=today && (from>=min || from===today)) break;
+    showToast(from>today ? 'La fecha no puede ser futura' : `Elegí el ${pauseDateTxt(min)} o después${min===trained?': ese día registró un entrenamiento':''}`);
+  }
+  try { await saveRoutinePauses(uid, ps=>[...closePauses(ps, from), {from}]); if(S._routineWeekPreview) delete S._routineWeekPreview[uid]; renderMain(); showToast('✓ Rutina en pausa'); }
+  catch(e) { console.error(e); showToast('No se pudo pausar'); }
+}
+window.pauseRoutine = pauseRoutine;
+async function resumeRoutine(uid) {
+  try { await saveRoutinePauses(uid, ps=>closePauses(ps, todayLocal())); renderMain(); showToast('✓ Rutina reanudada'); }
+  catch(e) { console.error(e); showToast('No se pudo reanudar'); }
+}
+window.resumeRoutine = resumeRoutine;
+// El atleta, desde Inicio o Mi Rutina.
+function resumeMyRoutine() {
+  showConfirmModal({title:'Volver a entrenar', message:`Tu rutina sigue en la semana ${toRoutineRelativeWeek(S.currentWeek, S.userData)}.`, confirmLabel:'Volver', onConfirm: async () => {
+    try { await saveRoutinePauses(S.user.uid, ps=>closePauses(ps, todayLocal())); refreshTodaysTrainingContext(); switchView('session'); showToast('✓ Rutina reanudada'); }
+    catch(e) { console.error(e); showToast('No se pudo reanudar — revisá tu conexión'); }
+  }});
+}
+window.resumeMyRoutine = resumeMyRoutine;
 
 // Calcula la semana de entrenamiento a partir de la fecha real de inicio,
 // contra HOY — avanza sola con el calendario, sin importar si el atleta
@@ -2194,7 +2273,7 @@ function refreshTodaysTrainingContext() {
     // reasignar una rutina nueva) — si todavía no existe (cuentas de antes
     // de esto, o la primerísima rutina que se le asigna) cae en
     // routineAssignedDate, que es exactamente el comportamiento de antes.
-    S.currentWeek = computeWeekFromDate(S.userData.trainingStartDate || S.userData.routineAssignedDate);
+    S.currentWeek = athleteWeekOn(S.userData);
   } else if(S.startDate) {
     S.currentWeek = computeWeekFromDate(S.startDate);
   }
@@ -3639,6 +3718,10 @@ function renderRMCalcSection(standalone) {
 }
 window.renderRMCalcSection = renderRMCalcSection;
 
+// "En pausa desde el…" con su botón: Mi Rutina del atleta y la tarjeta de semana de la ficha.
+function pausedBarHtml(p, onclick, label) {
+  return `<div class="rt-paused"><span>En pausa desde el ${pauseDateTxt(p.from)}</span><button class="abtn abtn-p" onclick="${onclick}">${label}</button></div>`;
+}
 function renderSession() {
   // La calculadora es su propia solapa dentro de "Mi Rutina" (ver
   // renderSubnav) — entrar a la rutina SIEMPRE muestra primero el día que
@@ -3676,9 +3759,10 @@ function renderSession() {
     }
     return header + `<div class="empty-state">Sin bloques en esta sesión.</div>`;
   }
+  const pause = !S.isAdmin && currentPause(S.userData);
   if(!S.isAdmin) S._setDef = {};
   const blocksHtml = blocks.map(b=>renderBlock(b)).join(''); // arma S._setDef, que usa la barra
-  return header + weekBrowser + (S.isAdmin ? '' : sessProgHtml()) + blocksHtml
+  return header + weekBrowser + (pause ? pausedBarHtml(pause, 'resumeMyRoutine()', 'Volver a entrenar') : '') + (S.isAdmin ? '' : sessProgHtml()) + blocksHtml
     + `<button class="finish-btn" onclick="finishSession()">✓ Marcar sesión como completada</button>`;
 }
 window.renderSession = renderSession;
@@ -3904,6 +3988,7 @@ async function saveRoutineFieldSilently() {
   markRoutineDirty(sessionKey(getRoutineWeek(), S.currentSession));
   const ok = await saveNow();
   if(!ok) showToast('No se pudo guardar tu progreso — revisá tu conexión');
+  if(!S.isAdmin) resumeIfTrained(S.user.uid, S.userData, S.history);
 }
 window.saveRoutineFieldSilently = saveRoutineFieldSilently;
 
@@ -4126,6 +4211,7 @@ async function finishSession() {
   markRoutineDirty(sessionKey(getRoutineWeek(),S.currentSession));
   const ok = await saveNow();
   if(!ok) { showToast('No se pudo guardar — revisá tu conexión y volvé a intentar'); return; }
+  if(!S.isAdmin) resumeIfTrained(S.user.uid, S.userData, S.history);
   // Show session feedback modal
   S.feedbackSession={week:getRoutineWeek(), session:S.currentSession};
   openSessionFeedback();
@@ -5508,6 +5594,7 @@ async function adminSetExerciseField(uid, wKey, sName, exId, field, value, noRen
     if(field==='load' || field==='rpe') await adminAutoRM(a);
     if(recEx) checkLoadRecord(recEx, recBefore, value, recCtx);
     showToast('✓ Guardado');
+    resumeIfTrained(uid, a, a._personal.history);
   } catch(e) { showToast('Error al guardar'); if(noRender) return false; }
   if(noRender) return true;
   renderMain();
@@ -5743,7 +5830,7 @@ function athleteRecCtx() {
 }
 function adminRecCtx(a, wKey, sName) {
   const routine = (S.routines||[]).find(r=>r.id===a?.assignedRoutine); if(!routine) return null;
-  const cw = Math.max(wKey, computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate)||0);
+  const cw = Math.max(wKey, athleteWeekOn(a));
   return {userData:a, history:a._personal?.history||{}, routine, currentWeek:cw, overrides:a._personal?.routineOverrides,
     sName, week:wKey, name:a.name||'', photoUrl:a.photoUrl||null};
 }
@@ -6023,7 +6110,7 @@ function openAdminProgressionModal(uid, exId, exName, sName) {
     }
   }
   const durationWeeks = getRoutineDurationWeeks(routine);
-  const athleteWeek = a.routineAssignedDate ? computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate) : (a._personal?.startDate ? computeWeekFromDate(a._personal.startDate) : 1);
+  const athleteWeek = a.routineAssignedDate ? athleteWeekOn(a) : (a._personal?.startDate ? computeWeekFromDate(a._personal.startDate) : 1);
   const firstWeek = getCurrentPhaseStartWeek(a);
   const lastWeek = Math.max(firstWeek+durationWeeks-1, athleteWeek);
   document.getElementById('progression-modal-title').textContent = 'Progresión · ' + exName;
@@ -11716,7 +11803,7 @@ async function saveProxyForm() {
       const server = p.history?._sessionLogs || p.sessionLogs || [];
       const keys = new Set(entries.map(e=>e.act.key));
       const kept = server.filter(l=>!(l.date===date && keys.has(l.activity)));
-      const wk = computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate||p.startDate||date) || 1;
+      const wk = (a.trainingStartDate||a.routineAssignedDate) ? athleteWeekOn(a) : computeWeekFromDate(p.startDate||date);
       entries.forEach(e=>kept.push({date, activity:e.act.key, session:e.label, week:wk, rpe:+e.d.rpe, mins:+e.d.mins, note:(e.act.isGame ? String(e.d.note||'').trim() : ''), ua:e.ua}));
       dot['history._sessionLogs'] = kept;
       dot.sessionLogs = kept;
@@ -12490,7 +12577,7 @@ async function addPastRoutinePhase(uid) {
     routineSnapshot: JSON.parse(JSON.stringify(routine)),
   });
   hist.sort((x,y)=>x.startDate.localeCompare(y.startDate));
-  hist = hist.map(ph=>({...ph, startWeek: computeWeekOfDate(newAnchor, ph.startDate)}));
+  hist = hist.map(ph=>({...ph, startWeek: athleteWeekOn({trainingStartDate:newAnchor, routinePauses:a.routinePauses}, ph.startDate)}));
   const update = { routineAssignmentHistory: hist, trainingStartDate: newAnchor };
   showToast('Guardando…');
   try {
@@ -12703,8 +12790,9 @@ function renderAtletaRutina(a) {
   // no existe todavía (cuenta vieja, o primerísima rutina) cae en
   // routineAssignedDate, y si tampoco está eso, en la fecha de inicio
   // general.
-  const realWeek = a.routineAssignedDate ? computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate)
+  const realWeek = a.routineAssignedDate ? athleteWeekOn(a)
     : (a._personal?.startDate ? computeWeekFromDate(a._personal.startDate) : 1);
+  const pause = currentPause(a);
   // La navegación ‹/› solo cambia esta variable LOCAL para poder hojear otras
   // semanas de la planificación — antes movía routineAssignedDate en
   // Firestore, lo cual cambiaba de verdad la semana real del atleta (¡y lo
@@ -12715,7 +12803,7 @@ function renderAtletaRutina(a) {
   const sessionNames = getOrderedSessionNames(routine);
   // Qué día le toca hoy al atleta según su calendario real (días de gimnasio
   // asignados, o el nombre del día si son días de semana reales).
-  const todaySession = getTodaysRoutineSession(sessionNames, a.routineAssignedDate, a.trainingWeekdays, n=>sessionDoneFor(a, a._personal?.history, realWeek, n));
+  const todaySession = pause ? null : getTodaysRoutineSession(sessionNames, a.routineAssignedDate, a.trainingWeekdays, n=>sessionDoneFor(a, a._personal?.history, realWeek, n));
   // Los días van como pastillas horizontales arriba; nada se abre solo (ni el
   // día ni los bloques) hasta que se toca.
   S._atletaRoutineDayNames = sessionNames;
@@ -12736,8 +12824,10 @@ function renderAtletaRutina(a) {
         <div class="wk-t">Semana ${relNow} de ${relTotal}</div>
         ${!isViewingReal ? `<div class="wk-sub">Actual: ${Math.max(1,realWeek-phaseFirst+1)}</div>` : ''}
       </div>
+      ${pause ? pausedBarHtml(pause, `resumeRoutine('${a.uid}')`, 'Reanudar') : ''}
       <div class="wk-acts">
         ${!isViewingReal ? `<button class="abtn" onclick="resetRoutineWeekPreview('${a.uid}')">Volver a la actual</button><button class="abtn abtn-p" onclick="markWeekAsCurrent('${a.uid}',${previewWeek})">Marcar como actual</button>` : ''}
+        ${!pause && a.routineAssignedDate ? `<button class="abtn" id="rt-pause" onclick="pauseRoutine('${a.uid}')">Pausar rutina</button>` : ''}
         <div class="menu3">
           <button class="abtn" onclick="toggleWeekMenu(event)" aria-label="Más opciones">⋯</button>
           <div class="menu3-list" id="wk-menu" style="display:none">
@@ -14860,13 +14950,17 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
     // trainingStartDate nunca se pisa una vez que existe — es lo único que
     // define "semana real" sin ambigüedad con el tiempo.
     update.trainingStartDate = a?.trainingStartDate || outgoingStartDate || effectiveStart;
-    const startWeek = computeWeekOfDate(update.trainingStartDate, effectiveStart);
+    // Una rutina nueva (o la misma desde otra fecha) termina la pausa; tocar solo los días de gimnasio, no.
+    const pause = currentPause(a);
+    if(pause && (a.assignedRoutine!==routineId || effectiveStart>pause.from)) update.routinePauses = closePauses(a.routinePauses, effectiveStart);
+    const weekOn = d => athleteWeekOn({trainingStartDate:update.trainingStartDate, routinePauses:update.routinePauses||a?.routinePauses}, d);
+    const startWeek = weekOn(effectiveStart);
 
     if(needsSynthesis) {
       const outgoingRoutine = S.routines.find(r=>r.id===a.assignedRoutine);
       hist.push({
         routineId: a.assignedRoutine, routineName: outgoingRoutine?.name||'Rutina anterior',
-        startDate: outgoingStartDate, startWeek: computeWeekOfDate(update.trainingStartDate, outgoingStartDate),
+        startDate: outgoingStartDate, startWeek: weekOn(outgoingStartDate),
         durationWeeks: getRoutineDurationWeeks(outgoingRoutine), trainingWeekdays: a.trainingWeekdays||[],
         continuesFromRoutineId: null,
         routineSnapshot: outgoingRoutine ? JSON.parse(JSON.stringify(outgoingRoutine)) : null,
@@ -14886,7 +14980,7 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
       continuesFromRoutineId: isContinuation ? (a?.assignedRoutine||null) : null,
     });
     update.routineAssignmentHistory = hist;
-  }
+  } else if(currentPause(a)) update.routinePauses = closePauses(a.routinePauses, today);
   update.trainingWeekdays = routineId ? (trainingWeekdays||[]) : [];
   await setDoc(doc(db,'users',uid), update, {merge:true});
   if(routineId && hist.length>=2) {
@@ -14896,6 +14990,7 @@ async function writeRoutineAssignment(uid, routineId, trainingWeekdays, startDat
   if(S.viewingAthlete?.userData) Object.assign(S.viewingAthlete.userData, update);
   if(a) Object.assign(a, update);
 }
+window.writeRoutineAssignment = writeRoutineAssignment;
 
 // Tocar los días de la rutina asignada: volver a elegir los días de gimnasio (la rutina se elige con openAssignRoutinePicker).
 async function assignRoutineToAthlete(uid) {
@@ -14935,7 +15030,7 @@ function openWeekdayAssignModal(uid, routineId) {
     uid, routineId, sessionNames, selected: [...prevSelected], startDate,
     hasExistingRoutine: !!(a && a.assignedRoutine && a.assignedRoutine!==routineId),
     isContinuation: !!(a && a.assignedRoutine && a.assignedRoutine!==routineId),
-    trainingStartDate: a?.trainingStartDate || null,
+    trainingStartDate: a?.trainingStartDate || null, routinePauses: a?.routinePauses,
     calendarMonday: toLocalDateStr(calendarMonday),
   };
   document.getElementById('weekday-assign-title').textContent = 'Días de gimnasio · ' + routine.name;
@@ -14970,7 +15065,7 @@ function renderStartDateCalendar(st) {
       const curStr = toLocalDateStr(cur);
       const isSel = curStr===st.startDate;
       const isToday = curStr===todayStr;
-      const wk = st.trainingStartDate ? computeWeekOfDate(st.trainingStartDate, curStr) : null;
+      const wk = st.trainingStartDate ? athleteWeekOn(st, curStr) : null;
       html += `<div onclick="pickWeekdayAssignStartDate('${curStr}')" style="cursor:pointer;text-align:center;padding:5px 2px;border-radius:var(--rxs);background:${isSel?'var(--accent)':(isToday?'var(--accent-dim)':'transparent')};border:1px solid ${isSel?'var(--accent)':'var(--border)'}">
         <div style="font-size:13px;font-weight:${isSel?'700':'500'};color:${isSel?'#fff':'var(--text)'}">${cur.getDate()}</div>
         ${wk!=null?`<div style="font-size:11px;color:${isSel?'rgba(255,255,255,0.85)':'var(--text3)'};margin-top:1px">S${wk}</div>`:''}
@@ -15010,7 +15105,7 @@ function renderWeekdayAssignBody() {
   const need = st.sessionNames.length;
   const got = st.selected.length;
   const sortedSel = [...st.selected].sort((a,b)=>a-b);
-  const computedWeek = st.trainingStartDate ? computeWeekOfDate(st.trainingStartDate, st.startDate) : 1;
+  const computedWeek = st.trainingStartDate ? athleteWeekOn(st, st.startDate) : 1;
   const dateLabel = new Date(st.startDate+'T00:00:00').toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
   const html = `
     <div style="font-size:13px;color:var(--text3);margin-bottom:12px">
@@ -15093,7 +15188,7 @@ function adjustAthleteRoutineWeek(uid, delta) {
   // trainingStartDate) — antes acá se usaba routineAssignedDate a secas y, en
   // atletas con rutinas encadenadas, el primer toque de ‹/› saltaba a una
   // semana que no era la vecina de la que se estaba mirando.
-  const realWeek = a.routineAssignedDate ? computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate)
+  const realWeek = a.routineAssignedDate ? athleteWeekOn(a)
     : (a._personal?.startDate ? computeWeekFromDate(a._personal.startDate) : 1);
   if(!S._routineWeekPreview) S._routineWeekPreview = {};
   const current = S._routineWeekPreview[uid] ?? realWeek;
@@ -15122,12 +15217,15 @@ async function adminSetRealRoutineWeek(uid, week) {
   const w = Math.max(1, week);
   const base = new Date(); base.setHours(0,0,0,0);
   // Desde el lunes de esta semana: si no, la semana cambiaba el día en que se marcó (ej. los miércoles).
-  base.setDate(base.getDate() - mondayIndex(base) - (w-1)*7);
+  base.setDate(base.getDate() - mondayIndex(base));
+  // Las semanas en pausa no cuentan: el ancla se corre también lo que estuvo parado.
+  const paused = pausedWeeks(a.routinePauses, toLocalDateStr(base), todayLocal());
+  base.setDate(base.getDate() - (w-1+paused)*7);
   const newAnchor = toLocalDateStr(base);
   try {
     const update = { trainingStartDate: newAnchor };
     if(Array.isArray(a.routineAssignmentHistory) && a.routineAssignmentHistory.length) {
-      update.routineAssignmentHistory = a.routineAssignmentHistory.map(ph=>({...ph, startWeek: computeWeekOfDate(newAnchor, ph.startDate)}));
+      update.routineAssignmentHistory = a.routineAssignmentHistory.map(ph=>({...ph, startWeek: athleteWeekOn({trainingStartDate:newAnchor, routinePauses:a.routinePauses}, ph.startDate)}));
     }
     await setDoc(doc(db,'users',uid), update, {merge:true});
     Object.assign(a, update);
@@ -15149,7 +15247,7 @@ async function resetAthleteRoutineWeek(uid) {
       // viejos (con su snapshot) no se borran del documento salvo que este
       // reset los pise — es una acción deliberada de "arrancar de cero" que
       // el admin confirma a propósito, coherente con lo que ya decía el botón.
-      const update = { routineAssignedDate: today, trainingStartDate: today };
+      const update = { routineAssignedDate: today, trainingStartDate: today, routinePauses: [] };
       if(a?.assignedRoutine) {
         const routine = S.routines.find(r=>r.id===a.assignedRoutine);
         update.routineAssignmentHistory = [{
@@ -15846,7 +15944,7 @@ function renderAtletaRoutineHoriz(a, routine, previewWeek) {
   const q1 = t=>String(t).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
   const names = getOrderedSessionNames(routine);
   const own = routine.ownerUid===a.uid;
-  const today = getTodaysRoutineSession(names, a.routineAssignedDate, a.trainingWeekdays, n=>sessionDoneFor(a, a._personal?.history, computeWeekFromDate(a.trainingStartDate||a.routineAssignedDate), n));
+  const today = currentPause(a) ? null : getTodaysRoutineSession(names, a.routineAssignedDate, a.trainingWeekdays, n=>sessionDoneFor(a, a._personal?.history, athleteWeekOn(a), n));
   const rel = toRoutineRelativeWeek(previewWeek, a);
   const cols = names.map(()=> 'minmax(280px,1fr)').join(' ');
   return `<div class="cmp-cols cmp-ath" style="--cmp-cols:${cols};padding:10px 12px 12px">` + names.map(n=>{
@@ -19542,7 +19640,13 @@ function renderAthleteHome() {
   const durWeeks = hasRoutineToday ? getRoutineDurationWeeks(S.assignedRoutine) : 0;
   const weekTxt = `Semana ${relWeek}${durWeeks>=relWeek?' de '+durWeeks:''}`;
   // Tarjeta principal: la sesión de hoy (o la carga, si no tiene rutina)
-  const sessionCard = hasRoutineToday
+  const pause = hasRoutineToday && currentPause(S.userData);
+  const sessionCard = pause
+    ? `<div class="home-card home-hero" id="home-paused" onclick="switchView('session')">
+        <div class="home-main"><div class="home-k">Rutina en pausa</div><div class="home-t">${weekTxt}</div><div class="home-s">Desde el ${pauseDateTxt(pause.from)}</div></div>
+        <button class="home-cta home-cta-2" style="width:100%;font-family:inherit;cursor:pointer" onclick="event.stopPropagation();resumeMyRoutine()">Volver a entrenar${arrow}</button>
+      </div>`
+    : hasRoutineToday
     ? `<div class="home-card home-hero ${trainedToday?'done':'pending'}" onclick="switchView('session')">
         <div class="home-top">
           <div class="home-main"><div class="home-k">${trainedToday?'Sesión hecha':'Sesión de hoy'}</div><div class="home-t">${esc(S.currentSession)}</div><div class="home-s">${weekTxt}</div></div>

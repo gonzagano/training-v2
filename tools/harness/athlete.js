@@ -246,6 +246,30 @@
       // los días sueltos del equipo no cambian por semana: sin flechas
       const keep=S.assignedRoutine; S.assignedRoutine={...keep,id:null,fromTeam:true}; switchView('session'); await wait(300); ok(!wbr(),'semanas: sin rutina asignada (días del equipo) no hay flechas');
       S.assignedRoutine=keep; renderAll(); await wait(200); } }
+  // ── rutina en pausa: la ve en pausa, la puede retomar con el botón, y si entrena se reanuda sola ──
+  { const kH=JSON.stringify(S.history), kDb=localStorage.getItem('__db'), kP=S.userData.routinePauses, kS=S.currentSession, W0=S.currentWeek; const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-n); return toLocalDateStr(d); };
+    const DP=()=>db().users.u1.routinePauses, setP=async(ps,hist)=>{ const D=db(); D.users.u1.routinePauses=ps; localStorage.setItem('__db',JSON.stringify(D)); S.userData.routinePauses=ps; S.history={_sessionLogs:S.history._sessionLogs||[],...hist}; refreshTodaysTrainingContext(); switchView('dashboard'); await wait(300); };
+    await setP([{from:day(9)}],{}); const W=S.currentWeek, home=()=>document.getElementById('home-paused');
+    ok(W===W0-1&&/Rutina en pausa/.test(home()?.innerText||'')&&!/Empezar sesión/.test(document.querySelector('.home-cards').innerText),'pausa (atleta): Inicio muestra "Rutina en pausa" y la semana congelada ('+W+')'); txtBad('inicio en pausa');
+    switchView('session'); await wait(300); S.currentSession='Día 1'; renderAll(); await wait(300);
+    ok(/En pausa desde el/.test(document.querySelector('.rt-paused')?.innerText||'')&&!!document.querySelector('.card.block'),'pausa (atleta): en Mi Rutina ve la pausa y puede mirar los ejercicios'); txtBad('mi rutina en pausa');
+    ok(!DP()[0].to,'pausa (atleta): mirar la rutina no la saca');
+    switchView('dashboard'); await wait(300); home().querySelector('button').click(); await wait(200);
+    ok(new RegExp('semana '+toRoutineRelativeWeek(W,S.userData)).test(document.getElementById('confirm-modal-body').textContent)&&!DP()[0].to,'pausa (atleta): "Volver a entrenar" pide confirmación'); confirmModalConfirm(); await wait(600);
+    ok(DP()[0].to===todayLocal()&&S.currentView==='session'&&S.currentWeek===W&&!document.querySelector('.rt-paused'),'pausa (atleta): al confirmar se reanuda en la misma semana');
+    // el profe se olvidó de sacarla: el atleta entrena y se reanuda sola
+    await setP([{from:day(9)}],{}); switchView('session'); await wait(300); S.currentSession='Día 1'; renderAll(); await wait(200);
+    setField('x1','load','90'); await wait(900);
+    ok(DP()[0].to===todayLocal()&&!document.querySelector('.rt-paused')&&S.currentSession==='Día 1'&&S.currentWeek===W&&db().personal.u1.history[sessionKey(W,'Día 1')]?.exercises?.x1?.load==='90','pausa (atleta): al cargar un ejercicio se reanuda sola, sin moverlo de sesión ni perder la carga');
+    // corregir una sesión de antes de la pausa no la saca
+    await setP([{from:day(9)}],{[sessionKey(W,'Día 1')]:{date:day(9),exercises:{x1:{load:'80',checked:true}}}}); switchView('session'); await wait(300); S.currentSession='Día 1'; renderAll(); await wait(200);
+    setField('x1','load','82'); await wait(700); ok(!DP()[0].to,'pausa (atleta): corregir una sesión anterior a la pausa no la saca');
+    finishSession(); await wait(900); ok(DP()[0].to===todayLocal(),'pausa (atleta): completar la sesión sí la saca'); closeSessionFeedback(); await wait(200);
+    // entrenó sin señal hace 2 días: al volver a entrar, la pausa termina ese día
+    await setP([{from:day(9)}],{[sessionKey(W,'Día 1')]:{date:day(2),done:true,exercises:{}}});
+    ok(resumeIfTrained('u1',S.userData,S.history)===true,'pausa (atleta): detecta lo entrenado sin señal'); await wait(500); ok(DP()[0].to===day(2)&&!resumeIfTrained('u1',S.userData,S.history),'pausa (atleta): termina el día que entrenó, una sola vez');
+    localStorage.setItem('__db',kDb); S.history=JSON.parse(kH); if(kP) S.userData.routinePauses=kP; else delete S.userData.routinePauses; refreshTodaysTrainingContext(); S.currentSession=kS; S._recs={}; updateRecordPill(); switchView('dashboard'); await wait(300);
+    ok(S.currentWeek===W0,'pausa (atleta): sin pausa la semana es la de siempre'); }
   // ── inicio: sin wellness hoy, "Completar wellness" arriba de todo; racha de días seguidos ──
   { const td=todayLocal(), keep=S.wellness[td]; const dAgo=n=>{const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-n); return toLocalDateStr(d);};
     const full=JSON.parse(JSON.stringify(Object.values(S.wellness).find(w=>getWellnessScore(w).allFilled)||null));

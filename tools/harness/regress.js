@@ -1245,6 +1245,42 @@
     sec.querySelector('button').click(); await wait(800); D=JSON.parse(localStorage.getItem('__db'));
     ok(!D.users.u0.accessPaused&&!D.users.u0.archivedAt&&S.adminAthletes.some(a=>a.uid==='u0')&&!document.getElementById('ath-arch')&&!!document.querySelector('#atletas-list [onclick*="u0"]'),'dar de alta: vuelve a la lista con su acceso');
     localStorage.setItem('__db',before); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
+  // ── pausar la rutina (lesión): la semana se congela, reanudar sigue en la misma, y entrenar la saca sola ──
+  { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };
+    const DU=()=>JSON.parse(localStorage.getItem('__db')).users.u0, D1=JSON.parse(before);
+    Object.assign(D1.users.u0,{routineAssignedDate:day(-24),trainingStartDate:day(-24),routineAssignmentHistory:[{...D1.users.u0.routineAssignmentHistory[0],routineId:D1.users.u0.assignedRoutine,startDate:day(-24),startWeek:1}]}); delete D1.users.u0.routinePauses;
+    D1.personal.u0.history={_sessionLogs:D1.personal.u0.history?._sessionLogs||[],'w1-Día 1':{date:day(-22),done:true,exercises:{x1:{load:'80',checked:true}}}};
+    localStorage.setItem('__db',JSON.stringify(D1)); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes();
+    switchView('atletas'); await wait(800); openAtleta('u0','rutina'); await wait(1200); const a=()=>S.adminAthletes.find(x=>x.uid==='u0'), card=()=>document.querySelector('.wk-card')?.innerText||'';
+    ok(athleteWeekOn(a())===4&&/Semana 4 de/.test(card()),'pausa: antes de pausar va por la semana 4 ('+card().slice(0,20)+')');
+    const ask=async v=>{ const i=document.getElementById('ask-f0'); if(!i) return false; i.value=v; document.getElementById('ask-ok').click(); await wait(500); return true; };
+    document.getElementById('rt-pause').click(); await wait(300);
+    ok(document.getElementById('ask-f0')?.value===todayLocal(),'pausa: propone la fecha de hoy');
+    await ask(day(-23)); ok(!!document.getElementById('ask-f0')&&!DU().routinePauses,'pausa: no deja elegir un día anterior a su último entrenamiento');
+    await ask(day(2)); ok(!!document.getElementById('ask-f0')&&!DU().routinePauses,'pausa: no deja elegir una fecha futura');
+    await ask(day(-17)); await wait(400);
+    ok(JSON.stringify(DU().routinePauses)===JSON.stringify([{from:day(-17)}]),'pausa: queda guardada con la fecha elegida ('+JSON.stringify(DU().routinePauses)+')');
+    ok(/Semana 2 de/.test(card())&&/En pausa desde el/.test(card())&&!document.getElementById('rt-pause')&&!/HOY/.test(document.getElementById('main').innerText),'pausa: la ficha muestra la semana 2, en pausa y sin "HOY"');
+    ok(athleteWeekOn(a(),day(60))===2&&athleteWeekOn(a(),day(-20))===1,'pausa: pasen las semanas que pasen sigue en la 2, y lo anterior no cambia'); txtBad('ficha con rutina en pausa');
+    // tocar solo los días de gimnasio no la saca
+    await writeRoutineAssignment('u0', a().assignedRoutine, [1,3,4], a().routineAssignedDate); ok(!!currentPause(DU())&&athleteWeekOn(a())===2,'pausa: cambiar los días de gimnasio no la saca');
+    // marcar otra semana estando en pausa: queda parada en esa
+    await adminSetRealRoutineWeek('u0',3); await wait(300); ok(athleteWeekOn(a())===3&&athleteWeekOn(a(),day(30))===3,'pausa: "Marcar como actual" la deja parada en la semana elegida');
+    await adminSetRealRoutineWeek('u0',2); await wait(300);
+    document.querySelector('.rt-paused button').click(); await wait(600);
+    const mon=7-mondayIndex(new Date());
+    ok(!currentPause(DU())&&DU().routinePauses[0].to===todayLocal()&&athleteWeekOn(a())===2&&athleteWeekOn(a(),day(mon))===3&&!!document.getElementById('rt-pause'),'reanudar: sigue en la semana 2 y el lunes pasa a la 3');
+    ok(JSON.parse(localStorage.getItem('__db')).personal.u0.history['w1-Día 1'].exercises.x1.load==='80','reanudar: no se perdió nada de lo registrado');
+    // en pausa, el profe le carga los kilos cara a cara: se reanuda sola; completar una semana vieja, no
+    const setP=async ps=>{ const D=JSON.parse(localStorage.getItem('__db')); D.users.u0.routinePauses=ps; localStorage.setItem('__db',JSON.stringify(D)); a().routinePauses=ps; renderMain(); await wait(200); };
+    await setP([{from:day(-10)}]); const W=athleteWeekOn(a());
+    await adminSetExerciseField('u0',W-1,'Día 2','x8','load','70',true); await wait(500); ok(!!currentPause(DU()),'pausa: completar una semana anterior no la saca');
+    await adminSetExerciseField('u0',W,'Día 2','x8','load','72',true); await wait(500);
+    ok(!currentPause(DU())&&DU().routinePauses[0].to===todayLocal()&&athleteWeekOn(a())===W&&!JSON.parse(localStorage.getItem('__db')).users.u1.routinePauses,'pausa: si el profe le carga la sesión de hoy, se reanuda sola en la misma semana (y solo la de ese atleta)');
+    // rutina nueva estando en pausa: termina la pausa y la nueva arranca en su semana 1
+    await setP([{from:day(-10)}]); await writeRoutineAssignment('u0','r1',[0,2,4],todayLocal()); await wait(300);
+    ok(!currentPause(DU())&&toRoutineRelativeWeek(athleteWeekOn(a()),a())===1&&toRoutineRelativeWeek(athleteWeekOn(a(),day(7)),a())===2,'pausa: asignar una planificación nueva la termina y arranca en la semana 1');
+    localStorage.setItem('__db',before); S._routineWeekPreview={}; S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
   // ── multi-entrenador, paso 1: todo lo del profe queda marcado con su espacio (y lo nuevo nace marcado) ──
   { const sp=mySpaceId(); ok(sp==='sp-'+S.user.uid,'espacio: el del profe es sp-<su uid>');
     const D=JSON.parse(localStorage.getItem('__db')); delete D.teams.t1.spaceId; delete D.users.u1.spaceId; delete D.routines.r1.spaceId; localStorage.setItem('__db',JSON.stringify(D));

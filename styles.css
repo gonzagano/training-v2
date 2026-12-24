@@ -811,6 +811,8 @@ canvas.eval-chart{width:100%!important;display:block}
 .wk-sub{font-size:13px;font-weight:700;color:var(--accent-text);margin-top:2px}
 .wk-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .wk-bar{display:flex;gap:5px}
+.rt-paused{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:12px;border:1px solid var(--amber);border-radius:var(--rsm);background:var(--amber-dim);font-size:13px;font-weight:700;color:var(--text)}
+.wk-head .rt-paused{order:1;margin-bottom:0}
 .wk-seg{flex:1;min-width:0;height:34px;border-radius:10px;border:1.5px solid var(--border2);background:var(--bg3);color:var(--text3);font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;padding:0}
 .wk-seg.past{background:var(--accent-dim);border-color:transparent;color:var(--accent-text)}
 .wk-seg.cur{background:var(--accent);border-color:var(--accent);color:#fff}
