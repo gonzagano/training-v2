@@ -157,11 +157,11 @@
     setAtletaRoutineCicloView('micro'); await wait(300); setAtletaRoutineCicloView('horiz'); await wait(400);
     ok([...document.querySelectorAll('.cmp-ath .cmp-done-in input')].some(i=>i.value==='82.5'),'ficha horizontal: lo cargado se vuelve a ver');
     const txt=[...document.querySelectorAll('.cmp-ath .cmp-done-in')].map(x=>x.querySelectorAll('.cmp-df')).find(l=>l[0].querySelector('input').value==='82.5'); ok(txt&&txt[0].innerText.trim()==='kg'&&/^(RPE|RIR)$/.test(txt[1].innerText.trim()),'ficha horizontal: se lee "82.5 kg" y "RPE 8"'); }
-  // historial (planificaciones anteriores y cargas registradas): plegado hasta que se toca
-  { const sec=()=>[...document.querySelectorAll('#main .admin-section-title')].map(e=>e.textContent.trim().toLowerCase()).join('|');
-    ok(!!document.querySelector('.hist-toggle')&&!/cargas registradas/.test(sec()),'ficha: historial plegado por defecto');
-    document.querySelector('.hist-toggle').click(); await wait(300); ok(/cargas registradas/.test(sec()),'ficha: el historial se despliega al tocarlo'); txtBad('historial abierto');
-    document.querySelector('.hist-toggle').click(); await wait(300); ok(!/cargas registradas/.test(sec()),'ficha: el historial se vuelve a plegar'); }
+  // historial de planificaciones: plegado hasta que se toca, y sin el recuadro de cargas registradas
+  { const shown=()=>/Agregar planificación anterior/.test(document.getElementById('main').innerText);
+    ok(!!document.querySelector('.hist-toggle')&&!shown(),'ficha: historial plegado por defecto');
+    document.querySelector('.hist-toggle').click(); await wait(300); ok(shown()&&!/cargas registradas/i.test(document.getElementById('main').innerText),'ficha: el historial se despliega al tocarlo, sin "Cargas registradas"'); txtBad('historial abierto');
+    document.querySelector('.hist-toggle').click(); await wait(300); ok(!shown(),'ficha: el historial se vuelve a plegar'); }
   document.querySelector('.cmp-ath [onclick^="openExerciseOverrideModal"]').click(); await wait(300); ok(!!document.querySelector('.video-modal.open, .modal-overlay.open, [id$="overlay"].open'),'ficha horizontal: Personalizar abre su formulario'); document.querySelectorAll('[id$="overlay"].open').forEach(o=>o.classList.remove('open'));
   setAtletaRoutineCicloView('micro'); await wait(300);
   // nota del profe
@@ -1312,6 +1312,24 @@
     await load({assignedRoutine:rid,routineAssignmentHistory:[]},{history:{_sessionLogs:[],'w1-Día 1':rec(-8,'80')}});
     { const s=localStorage.getItem('__db'); window.__NET='fail'; await add(-30); window.__NET='ok'; ok(localStorage.getItem('__db')===s,'planificación anterior: si falla el guardado no cambia nada'); }
     await add(-30); f=getCurrentPhaseStartWeek(A()); ok(DB().users.u0.routineAssignmentHistory.length===2&&f===4&&kg(f)==='80','planificación anterior: con una rutina asignada antes del historial ('+f+')');
+    // 5) eliminar del historial: sale de la lista, las demás no se mueven y las cargas no se borran
+    { const past=[{...ph,routineId:'rA',routineName:'Vieja A',startDate:day(-65),startWeek:1,routineSnapshot:S.routines.find(r=>r.id===rid)},{...ph,routineId:'rB',routineName:'Vieja B',startDate:day(-37),startWeek:5,routineSnapshot:S.routines.find(r=>r.id===rid)},{...ph,startWeek:9}], H=()=>DB().users.u0.routineAssignmentHistory, main=()=>document.getElementById('main').innerText;
+      const del=async(name,yes=true)=>{ S._atletaHistOpen=true; renderMain(); await wait(200); const i=H().findIndex(p=>p.routineName===name&&!p.hidden); document.querySelector(`#main [onclick*="deletePastRoutinePhase('u0',${i})"]`).click(); await wait(150); yes?confirmModalConfirm():confirmModalCancel(); await wait(400); };
+      const hist={_sessionLogs:[],'w2-Día 1':rec(-57,'60'),'w6-Día 1':rec(-29,'70'),'w9-Día 1':rec(-8,'80'),'p1-w9-Día 1':rec(-10,'75')};
+      await load({assignedRoutine:rid,trainingStartDate:day(-65),routineAssignmentHistory:past},{history:hist}); const t=title(), p0=JSON.stringify(DB().personal), others=JSON.stringify({...DB().users,u0:0});
+      await del('Vieja B',false); ok(!H().some(p=>p.hidden),'eliminar planificación: cancelar no toca nada');
+      S._atletaPastPhasesOpen=new Set(); await del('Vieja B');
+      ok(!/Vieja B/.test(main())&&/Vieja A/.test(main())&&/1 planificación anterior/.test(main())&&!document.querySelector('#main .modal-overlay.open'),'eliminar planificación: sale del historial y queda la otra'); txtBad('historial con una eliminada');
+      ok(/Semanas 1–4 ·/.test(main())&&/Planificación 2/.test(main())&&!/Planificación 3/.test(main()),'eliminar planificación: la otra conserva sus semanas y se renumeran');
+      ok(JSON.stringify(DB().personal)===p0&&JSON.stringify({...DB().users,u0:0})===others&&title()===t&&old(0,2)==='60'&&!old(0,6)&&kg(9)==='80','eliminar planificación: no borra cargas, no mueve la semana ni toca a otro atleta');
+      ok(document.documentElement.scrollWidth<=innerWidth,'eliminar planificación: sin scroll horizontal');
+      await add(-37); ok(H().length===3&&!H()[1].hidden&&H()[1].startWeek===5&&old(1,6)==='70'&&old(1,9)==='75','eliminar planificación: se puede volver a cargar otra en la misma fecha');
+      await del(H()[1].routineName); await add(-44); ok(H().length===3&&H()[1].startDate===day(-44)&&H()[1].startWeek===4&&old(1,6)==='70'&&old(1,9)==='75'&&title()===t&&kg(9)==='80','eliminar planificación: o corregirla con una fecha anterior');
+      await del('Vieja A'); await del(H()[1].routineName); ok(!/planificaci(ón|ones) anterior(es)?\b(?! \()/.test(document.querySelector('.hist-toggle').innerText)&&!/Planificación 1/.test(main()),'eliminar planificación: sin ninguna, el historial queda vacío');
+      // duplicado de la misma rutina: al eliminarlo, sus semanas y cargas quedan en la que se conserva
+      await load({assignedRoutine:rid,trainingStartDate:day(-65),routineAssignmentHistory:[past[0],{...past[0],startDate:day(-58),startWeek:2},{...ph,startWeek:9}]},{history:{_sessionLogs:[],'w6-Día 1':rec(-29,'70'),'p1-w9-Día 1':rec(-10,'75')}});
+      S._atletaHistOpen=true; renderMain(); await wait(200); document.querySelector(`#main [onclick*="deletePastRoutinePhase('u0',1)"]`).click(); confirmModalConfirm(); await wait(400);
+      ok(/Semanas 1–8 ·/.test(main())&&old(0,6)==='70'&&old(0,9)==='75','eliminar planificación: si era un duplicado, sus cargas quedan en la que se conserva'); S._atletaHistOpen=false; }
     localStorage.setItem('__db',before); S._routineWeekPreview={}; S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
   // ── pausar la rutina (lesión): la semana se congela, reanudar sigue en la misma, y entrenar la saca sola ──
   { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };

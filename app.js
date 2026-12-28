@@ -2389,15 +2389,21 @@ function getPhaseSessionRecord(userData, history, w, sName) {
   return (rec && !isStaleSessionRecord(rec, getCurrentPhase(userData))) ? rec : null;
 }
 window.getPhaseSessionRecord = getPhaseSessionRecord;
+// Eliminar una planificación del historial la marca `hidden`, no la saca de la lista: las semanas y
+// los p{idx} de las demás dependen de su lugar, y las cargas siguen contando en los gráficos.
+// Número que se ve (sin contar las eliminadas); null si esa está eliminada.
+function planNumber(hist, idx) { return hist[idx]?.hidden ? null : Math.max(1, hist.slice(0, idx+1).filter(p=>!p.hidden).length); }
+// Dónde termina la planificación idx. Si la que sigue era un duplicado eliminado de la misma rutina, sus semanas son de esta.
+function nextPhaseIdx(hist, idx) { let j = idx+1; while(hist[j]?.hidden && hist[j].routineId===hist[idx]?.routineId) j++; return j; }
 // Registro de una planificación ANTERIOR (índice idx del historial): primero
 // el archivado (p{idx}-w..), si no el normal siempre que sea de antes del
 // inicio de la planificación siguiente.
 function getPastPhaseSessionRecord(userData, history, idx, w, sName) {
-  const arch = history?.[`p${idx}-${sessionKey(w,sName)}`];
-  if(arch) return arch;
+  const hist = userData?.routineAssignmentHistory || [], end = nextPhaseIdx(hist, idx);
+  for(let i=idx; i<end; i++) { const arch = history?.[`p${i}-${sessionKey(w,sName)}`]; if(arch) return arch; }
   const rec = history?.[sessionKey(w,sName)];
   if(!rec) return null;
-  const next = userData?.routineAssignmentHistory?.[idx+1];
+  const next = hist[end];
   if(!next) return rec;
   if(w < (next.startWeek||1)) return rec;
   return (next.startDate && rec.date && String(rec.date).slice(0,10) < next.startDate) ? rec : null;
@@ -5805,7 +5811,7 @@ function buildLoadSeries(userData, history, currentRoutine, currentWeek, targetE
           const prev = byWeek.get(w);
           if(prev && prev.kg>=kg) continue;
           const reps = String(getExPrescriptionForWeek(e, w-ph.startWeek+1).reps||'').trim();
-          byWeek.set(w, {w, kg, raw:d.load, rpe:d.rpe||null, reps:/^\d+$/.test(reps)?parseInt(reps,10):null, plan:ph.idx+1});
+          byWeek.set(w, {w, kg, raw:d.load, rpe:d.rpe||null, reps:/^\d+$/.test(reps)?parseInt(reps,10):null, plan:planNumber(userData?.routineAssignmentHistory||[], ph.idx)});
         }
       })));
     });
@@ -5987,7 +5993,7 @@ function loadChartHtml(userData, history, currentRoutine, currentWeek, ex) {
     return `<div style="font-size:13px;color:var(--text3);margin-bottom:12px">Gráfico de carga: ${el.have} de ${el.need} semanas con carga — aparece solo al llegar.</div>`;
   }
   S._lcHist = userData?.routineAssignmentHistory || [];
-  const nPlans = Math.max(1, S._lcHist.length);
+  const nPlans = Math.max(1, S._lcHist.filter(p=>!p.hidden).length);
   const prevSame = S._lc && S._lc.key===exerciseSeriesKey(ex);
   const e1rmOk = el.cat!=='DLO' && pts.some(p=>p.reps && p.reps<=10);
   S._lc = { key:exerciseSeriesKey(ex), name:ex.name, pts, lastWeek:Math.max(currentWeek, pts[pts.length-1].w), nPlans,
@@ -6058,7 +6064,7 @@ function loadChartInner() {
       ${stat((delta>=0?'+':'')+(Math.round(delta*2)/2)+' kg','desde S'+first.w+(first[key]?' ('+Math.round(delta/first[key]*100)+'%)':''),'var(--green)')}
       ${stat(pts.length+'/'+nWeeks,'semanas con dato')}
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5"><b style="color:var(--text)">S${sel.w}</b>${lc.nPlans>1?' · Planificación '+sel.plan:''} · ${sel[key]} kg${sel.rpe?' · RPE '+esc(sel.rpe):''}${sel.reps?' · '+sel.reps+' rep prescriptas':''} · el atleta escribió «${esc(sel.raw)}»${lc.metric==='e1'?'<br>RM estimado = carga × (1 + repeticiones ÷ 30).':''}</div>`;
+    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5"><b style="color:var(--text)">S${sel.w}</b>${lc.nPlans>1&&sel.plan?' · Planificación '+sel.plan:''} · ${sel[key]} kg${sel.rpe?' · RPE '+esc(sel.rpe):''}${sel.reps?' · '+sel.reps+' rep prescriptas':''} · el atleta escribió «${esc(sel.raw)}»${lc.metric==='e1'?'<br>RM estimado = carga × (1 + repeticiones ÷ 30).':''}</div>`;
   return h;
 }
 // semana absoluta → número de planificación (para las bandas)
@@ -6066,7 +6072,7 @@ function getPlanForWeek(w) {
   const h = S._lcHist || [];
   if(!h.length) return 1;
   let n = 1;
-  h.forEach((p,i)=>{ if((p.startWeek||1)<=w) n=i+1; });
+  h.forEach((p,i)=>{ if((p.startWeek||1)<=w) n=planNumber(h,i); });
   return n;
 }
 function rerenderLoadChart() { const el=document.getElementById('lc-wrap'); if(el) el.innerHTML = loadChartInner(); }
@@ -12407,30 +12413,30 @@ function toggleAtletaHist() { S._atletaHistOpen = !S._atletaHistOpen; renderMain
 window.toggleAtletaHist = toggleAtletaHist;
 function renderPastRoutinePhases(a) {
   const hist = a.routineAssignmentHistory || [];
-  if(hist.length < 2) return ''; // nada antes de la actual todavía
-  const past = hist.slice(0, -1);
+  const past = hist.map((phase,idx)=>({phase,idx})).slice(0, -1).filter(x=>!x.phase.hidden);
+  if(!past.length) return ''; // nada antes de la actual todavía
   const esc = t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  const cards = past.map((phase,idx)=>{
-    const n = idx+1;
+  const cards = past.map(({phase,idx})=>{
+    const n = planNumber(hist, idx), end = nextPhaseIdx(hist, idx), next = hist[end];
     const color = phaseColor(n);
-    const realEndWeek = hist[idx+1] ? hist[idx+1].startWeek-1 : phase.startWeek+getRoutineDurationWeeks(phase.routineSnapshot||phase)-1;
+    const realEndWeek = next ? next.startWeek-1 : phase.startWeek+getRoutineDurationWeeks(phase.routineSnapshot||phase)-1;
     const nWeeks = Math.max(1, realEndWeek-phase.startWeek+1);
     const key = 'phase-'+idx;
     const open = !!(S._atletaPastPhasesOpen && S._atletaPastPhasesOpen.has(key));
     const snap = phase.routineSnapshot;
-    const endDate = hist[idx+1]?.startDate;
+    const endDate = next?.startDate;
     // Sesiones que el atleta marcó como completadas dentro de este tramo
     // (incluye lo de la semana en que arrancó la planificación siguiente, si
     // quedó registrado de esta).
     let doneN = 0, overlapData = false;
     const hAll = a._personal?.history||{}; const seenDone = new Set();
-    const nextStart = hist[idx+1]?.startWeek;
+    const nextStart = next?.startWeek;
     Object.keys(hAll).forEach(k=>{
       const m = /^(?:p(\d+)-)?w(\d+)-([\s\S]*)$/.exec(k);
       if(!m) return;
       const w = +m[2], sn = m[3];
       if(w < phase.startWeek) return;
-      if(m[1]!==undefined && +m[1]!==idx) return;
+      if(m[1]!==undefined && !(+m[1]>=idx && +m[1]<end)) return;
       const dk = w+"|"+sn; if(seenDone.has(dk)) return; seenDone.add(dk);
       const rec = getPastPhaseSessionRecord(a, hAll, idx, w, sn);
       if(!rec) return;
@@ -12451,7 +12457,7 @@ function renderPastRoutinePhases(a) {
             <div style="font-size:13px;color:var(--text3);margin-top:3px">${nWeeks>1?'Semanas':'Semana'} ${phase.startWeek}${nWeeks>1?'–'+realEndWeek:''} · ${nWeeks} ${nWeeks===1?'semana':'semanas'}</div>
             <div style="font-size:13px;color:var(--text3)">${fmtPhaseDate(phase.startDate)}${endDate?' → '+fmtPhaseDate(endDate):''}${doneN?` · ${doneN} ${doneN===1?'sesión completada':'sesiones completadas'}`:''}</div>
           </div>
-          <span style="color:var(--text3);font-size:17px;flex-shrink:0;transition:transform .15s;transform:rotate(${open?'90':'0'}deg)">›</span>
+          <span style="display:flex;align-items:center;gap:10px;flex-shrink:0"><button class="abtn" onclick="event.stopPropagation();deletePastRoutinePhase('${a.uid}',${idx})">Eliminar</button><span style="color:var(--text3);font-size:17px;transition:transform .15s;transform:rotate(${open?'90':'0'}deg)">›</span></span>
         </div>
       </div>
       ${open ? `<div style="border-top:1px solid var(--border);padding:10px 14px 12px">${snap ? renderPhaseSnapshotDetail(a, phase, snap, shownEndWeek, key, color, idx) : '<div style="font-size:13px;color:var(--text3)">Sin detalle guardado para esta planificación (asignada antes de que existiera este historial).</div>'}</div>` : ''}
@@ -12464,6 +12470,25 @@ function renderPastRoutinePhases(a) {
   </div>`;
 }
 window.renderPastRoutinePhases = renderPastRoutinePhases;
+
+function deletePastRoutinePhase(uid, idx) {
+  const a = (S.adminAthletes||[]).find(x=>x.uid===uid), ph = a?.routineAssignmentHistory?.[idx];
+  if(!ph || idx>=a.routineAssignmentHistory.length-1) return; // la actual no se elimina desde acá
+  showConfirmModal({title:'Eliminar planificación', message:`"${ph.routineName||'Rutina'}" (desde el ${fmtPhaseDate(ph.startDate)}) deja de aparecer en el historial. Las cargas que registró el atleta no se borran.`, danger:true, confirmLabel:'Eliminar', onConfirm: async ()=>{
+    try {
+      // Se relee: si el historial cambió desde otro equipo, ese lugar puede ser de otra planificación.
+      const ref = doc(db,'users',uid), hist = (await getDoc(ref)).data()?.routineAssignmentHistory || [], cur = hist[idx];
+      if(!cur || idx>=hist.length-1 || cur.startDate!==ph.startDate || cur.routineId!==ph.routineId) { showToast('El historial cambió: volvé a abrir la ficha'); return; }
+      hist[idx] = {...cur, hidden:true};
+      await updateDoc(ref, {routineAssignmentHistory:hist});
+      a.routineAssignmentHistory = hist;
+      if(S.viewingAthlete?.uid===uid && S.viewingAthlete.userData) S.viewingAthlete.userData.routineAssignmentHistory = hist;
+      showToast('Planificación eliminada del historial');
+      renderMain();
+    } catch(e) { console.error(e); showToast('No se pudo eliminar'); }
+  }});
+}
+window.deletePastRoutinePhase = deletePastRoutinePhase;
 
 function togglePastRoutinePhase(key) {
   if(!S._atletaPastPhasesOpen) S._atletaPastPhasesOpen = new Set();
@@ -12577,24 +12602,28 @@ function planPastPhase(u, p, phase) {
     hist = [{routineId:u.assignedRoutine, routineName:cur?.name||'Rutina', startDate:u.routineAssignedDate||anchor||todayLocal(), startWeek:1,
       durationWeeks:getRoutineDurationWeeks(cur), trainingWeekdays:u.trainingWeekdays||[], continuesFromRoutineId:null}];
   }
-  if(hist.some(ph=>ph.startDate===phase.startDate)) return {error:'Ya hay una planificación que arranca ese día'};
-  const at = hist.findIndex(ph=>ph.startDate>phase.startDate);
+  if(hist.some(ph=>!ph.hidden && ph.startDate===phase.startDate)) return {error:'Ya hay una planificación que arranca ese día'};
+  // Una eliminada no estorba: la que se agrega en su fecha, o justo antes, ocupa su lugar.
+  const same = hist.findIndex(ph=>ph.startDate===phase.startDate);
+  if(same>=0) { hist[same] = {...phase, startWeek:hist[same].startWeek||1}; return {user:{routineAssignmentHistory:hist}, fp:[]}; }
+  const at = hist.findIndex(ph=>ph.startDate>phase.startDate), takes = hist[at]?.hidden ? 1 : 0;
   if(at<0 && (hist.length || phase.startDate>todayLocal())) return {error:'Tiene que arrancar antes que la rutina actual'};
   const first = hist[0]?.startDate, next = hist[at], idx = Math.max(0, at);
   const gap = next ? Math.ceil((new Date(next.startDate+'T12:00:00')-new Date(phase.startDate+'T12:00:00'))/604800000 - 0.01) : 0; // -0.01: cambio de hora
   const delta = at===0 ? Math.max(0, gap+1-(next.startWeek||1)) : 0;
   const startWeek = next ? Math.max(at>0 ? (hist[at-1].startWeek||1) : 1, (next.startWeek||1)+delta-gap) : 1;
   hist = hist.map(ph=>({...ph, startWeek:(ph.startWeek||1)+delta}));
-  hist.splice(idx, 0, {...phase, startWeek});
+  hist.splice(idx, takes, {...phase, startWeek});
   let newAnchor = phase.startDate;
   if(anchor && next) { const d = new Date(anchor+'T12:00:00'); d.setDate(d.getDate()-7*delta); newAnchor = toLocalDateStr(d); }
   const h = p?.history||{}, moved = {}, stay = []; // moved: {clave nueva: clave vieja}
   Object.keys(h).forEach(k=>{
     const m = /^(?:p(\d+)-)?w(\d+)-([\s\S]*)$/.exec(k); if(!m) return;
-    if(m[1]!==undefined) { moved[`p${+m[1]>=idx ? +m[1]+1 : m[1]}-w${+m[2]+delta}-${m[3]}`] = k; return; }
+    if(m[1]!==undefined) { moved[`p${+m[1]>=idx ? +m[1]+1-takes : m[1]}-w${+m[2]+delta}-${m[3]}`] = k; return; }
     // Lo registrado antes de la primera planificación conocida es de la que se agrega: ya tiene su semana.
     if(at===0 && h[k]?.date && String(h[k].date).slice(0,10)<first) stay.push(k); else moved[`w${+m[2]+delta}-${m[3]}`] = k;
   });
+  if(stay.some(k=>moved[k] && moved[`p${idx}-${k}`])) return {error:'No se puede agregar: hay cargas viejas en la misma semana y día'};
   stay.forEach(k=>{ moved[moved[k] ? `p${idx}-${k}` : k] = k; });
   const fp = [];
   Object.entries(moved).forEach(([to,from])=>{ if(to!==from) fp.push([['history',to], h[from]]); });
@@ -12645,57 +12674,6 @@ window.addPastRoutinePhase = addPastRoutinePhase;
 // Vista de solo-lectura de la rutina asignada, + el mismo control de
 // asignación que ya existe en Panel Admin → Alumnos (misma id de <select>,
 // así assignRoutineToAthlete funciona sin cambios).
-// Panel de control de cargas del atleta (lo que él registró): dice qué semanas
-// tienen cargas y, sobre todo, AVISA si hay cargas guardadas que no se están
-// mostrando en la rutina (ejercicio o día renombrado/borrado después de que
-// el atleta entrenó). Sin esto, un registro huérfano se ve igual que "el
-// atleta no cargó nada" — y es justo la confusión que no puede pasar.
-function renderLoadsAudit(a, routine, previewWeek) {
-  const hist = a._personal?.history || {};
-  const sessions = routine.sessions || {};
-  const extras = a._personal?.personalExtras || {};
-  const idsBySession = {};
-  Object.keys(sessions).forEach(sn=>{
-    const ids = new Map();
-    (sessions[sn]||[]).forEach(b=>(b.categories||[]).forEach(c=>(c.exercises||[]).forEach(e=>ids.set(e.id,e.name))));
-    (extras[sn]||[]).forEach(e=>ids.set(e.id,e.name));
-    idsBySession[sn] = ids;
-  });
-  const firstWeek = getCurrentPhaseStartWeek(a);
-  const weeks = {};
-  const orphans = [];
-  Object.entries(hist).forEach(([k,sd])=>{
-    const m = /^w(\d+)-([\s\S]*)$/.exec(k);
-    if(!m || !sd || typeof sd!=='object') return;
-    const w = +m[1], sn = m[2];
-    // Solo la planificación actual: lo anterior ya se ve en "Planificaciones
-    // anteriores", y lo fechado antes del inicio de esta es de la anterior.
-    if(w < firstWeek || isStaleSessionRecord(sd, getCurrentPhase(a))) return;
-    const exs = Object.entries(sd.exercises||{}).filter(([id,e])=>e && (e.load||e.rpe||e.checked||e.athleteNote));
-    if(!exs.length) return;
-    if(!weeks[w]) weeks[w] = new Set();
-    weeks[w].add(sn);
-    exs.forEach(([id,e])=>{
-      if(!idsBySession[sn] || !idsBySession[sn].has(id)) orphans.push({w, sn, id, e, sessionKnown: !!idsBySession[sn]});
-    });
-  });
-  const wList = Object.keys(weeks).map(Number).sort((x,y)=>x-y);
-  const esc = t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  const chips = wList.map(w=>`<button class="abtn ${w===previewWeek?'abtn-p':''}" style="padding:4px 10px;font-size:13px" onclick="jumpRoutineWeekPreview('${a.uid}',${w})" title="Ir a la Semana ${w}">S${w} · ${weeks[w].size} ${weeks[w].size===1?'día':'días'}</button>`).join('');
-  const orphanHtml = orphans.length ? `<div style="margin-top:10px;background:var(--amber-dim);border:1px solid var(--amber);border-radius:var(--rxs);padding:10px 12px">
-      <div style="font-size:13px;font-weight:700;color:var(--amber);margin-bottom:6px">⚠ Hay ${orphans.length} ${orphans.length===1?'carga guardada que no se muestra':'cargas guardadas que no se muestran'} en la rutina de abajo</div>
-      <div style="font-size:11px;color:var(--text2);margin-bottom:6px">El atleta las registró, pero el ejercicio o el día ya no está en la rutina.</div>
-      ${orphans.slice(0,40).map(o=>`<div style="font-size:13px;padding:3px 0;border-top:1px solid var(--border)"><b>S${o.w}</b> · ${esc(o.sn)} · ${esc(o.e.exname||('ejercicio '+o.id))} — <b>${o.e.load?esc(o.e.load)+'kg':'sin kg'}</b>${o.e.rpe?' · RPE '+esc(o.e.rpe):''}${o.e.series?' · '+esc(o.e.series)+' series':''} <span style="color:var(--text3)">(${o.sessionKnown?'ese ejercicio ya no está en el día':'ese día ya no existe en la rutina'})</span></div>`).join('')}
-    </div>` : '';
-  return `<div class="admin-section">
-    <div class="admin-section-title">Cargas registradas por el atleta</div>
-    <div class="admin-item" style="flex-direction:column;align-items:stretch;gap:6px">
-      ${wList.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${chips}</div>`
-        : '<div style="font-size:13px;color:var(--text3)">El atleta todavía no registró cargas en esta planificación.</div>'}
-      ${orphanHtml}
-    </div>
-  </div>`;
-}
 function jumpRoutineWeekPreview(uid, w) {
   if(!S._routineWeekPreview) S._routineWeekPreview = {};
   S._routineWeekPreview[uid] = w;
@@ -12894,12 +12872,12 @@ function renderAtletaRutina(a) {
     </div>
     <div class="wk-bar">${weekSegs}</div>
   </div>
-  ${(()=>{ const nPast = Math.max(0,(a.routineAssignmentHistory||[]).length-1); const open = !!S._atletaHistOpen;
-    return `<button class="hist-toggle${open?' open':''}" onclick="toggleAtletaHist()"><span>Historial${nPast?` · ${nPast} ${nPast===1?'planificación anterior':'planificaciones anteriores'}`:''}</span><i>›</i></button>${open ? renderPastRoutinePhases(a)+renderAddPastPhaseForm(a)+renderLoadsAudit(a, routine, previewWeek) : ''}`; })()}
+  ${(()=>{ const nPast = (a.routineAssignmentHistory||[]).slice(0,-1).filter(p=>!p.hidden).length; const open = !!S._atletaHistOpen;
+    return `<button class="hist-toggle${open?' open':''}" onclick="toggleAtletaHist()"><span>Historial${nPast?` · ${nPast} ${nPast===1?'planificación anterior':'planificaciones anteriores'}`:''}</span><i>›</i></button>${open ? renderPastRoutinePhases(a)+renderAddPastPhaseForm(a) : ''}`; })()}
   <div class="admin-section">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:2px">
       <div>
-        ${(a.routineAssignmentHistory||[]).length>=2 ? `<div style="margin-bottom:4px"><span style="font-size:11px;font-weight:800;color:#fff;background:${phaseColor(a.routineAssignmentHistory.length)};padding:2px 8px;border-radius:999px">Planificación ${a.routineAssignmentHistory.length}</span> <span style="font-size:11px;font-weight:700;color:var(--green);background:var(--green-dim);padding:2px 8px;border-radius:999px;">Actual</span></div>` : ''}
+        ${(a.routineAssignmentHistory||[]).filter(p=>!p.hidden).length>=2 ? `<div style="margin-bottom:4px"><span style="font-size:11px;font-weight:800;color:#fff;background:${phaseColor(planNumber(a.routineAssignmentHistory, a.routineAssignmentHistory.length-1))};padding:2px 8px;border-radius:999px">Planificación ${planNumber(a.routineAssignmentHistory, a.routineAssignmentHistory.length-1)}</span> <span style="font-size:11px;font-weight:700;color:var(--green);background:var(--green-dim);padding:2px 8px;border-radius:999px;">Actual</span></div>` : ''}
         <div class="admin-section-title" style="margin-bottom:0">${routine.name}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
