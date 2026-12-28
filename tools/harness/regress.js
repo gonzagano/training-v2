@@ -840,6 +840,25 @@
       ok(/nadie de estos activó/.test(document.getElementById('toast')?.textContent||''),'recordatorio: si nadie activó los avisos, lo dice');
       S.adminAthletes=keepAA; }
     else ok(false,'recordatorio: no hay ningún atleta pendiente para probar'); switchView('dashboard'); }
+  // ── recordatorio a UN atleta: wellness, carga o los dos; solo le llega a él ──
+  { const keepF=window.fetch, P=()=>JSON.parse(localStorage.getItem('__db')).personal, N=u=>(P()[u]?.notifications||[]); let req=[], answer={results:[]};
+    window.fetch=async(u,o)=>{ if(String(u).includes('/api/send-push')){ req.push(JSON.parse(o.body)); await wait(150); return new Response(JSON.stringify(answer),{status:200,headers:{'Content-Type':'application/json'}}); } return keepF(u,o); };
+    await loadDashboard(); openReminderScreen(); await wait(300);
+    const rows=[...document.querySelectorAll('.rem-it')];
+    ok(rows.length&&rows.every(r=>{ const k=[...r.querySelectorAll('[data-remind]')].map(b=>b.dataset.remind).join(), t=r.querySelector('.rem-st').innerText; return k===(/✓ wellness/.test(t)?'carga':/✓ carga/.test(t)?'wellness':'wellness,carga,ambos'); }),'recordatorio por atleta: en la lista ofrece solo lo que le falta');
+    ok(document.documentElement.scrollWidth<=innerWidth,'recordatorio por atleta: la lista no tiene scroll horizontal');
+    await adminOpenAthlete('u2'); await wait(1200); setAtletaSubview('perfil'); await wait(400);
+    const btn=k=>document.querySelector('#main [data-remind="'+k+'"]'), n0=N('u2').length, o0=N('u1').length;
+    answer={results:[{ok:true,uid:'u2',endpoint:'x'}]};
+    btn('wellness').click(); btn('wellness')?.click(); await wait(500);
+    ok(req.length===1&&req[0].uids.join()==='u2'&&/wellness/i.test(req[0].body)&&!/entrenamiento/i.test(req[0].body),'recordatorio por atleta: wellness solo, a ese atleta, y un doble toque manda uno');
+    ok(N('u2').length===n0+1&&N('u1').length===o0&&/enviado al celular/.test(document.getElementById('toast')?.textContent||''),'recordatorio por atleta: queda en su campanita y no en la de otro');
+    btn('carga').click(); await wait(500); ok(/entrenamiento/i.test(req[1]?.body||'')&&!/wellness/i.test(req[1].body),'recordatorio por atleta: carga sola');
+    answer={results:[]}; btn('ambos').click(); await wait(500);
+    ok(/wellness/i.test(req[2]?.body||'')&&/entrenamiento/i.test(req[2].body),'recordatorio por atleta: los dos');
+    ok(/no le llegó al celular/.test(document.getElementById('confirm-modal-body').textContent)&&/todavía no activó/.test(document.getElementById('confirm-modal-body').textContent),'recordatorio por atleta: si no tiene los avisos activados, lo dice');
+    closeConfirmModal(); setAtletaSubview('wellness'); await wait(500); ok(btn('ambos'),'recordatorio por atleta: también está en la pestaña Wellness'); txtBad('ficha con recordatorios');
+    window.fetch=keepF; const D=__DB(); D.personal.u2.notifications=(D.personal.u2.notifications||[]).slice(0,n0); __seedDB(D); goBackFromAthleteDetail(); await wait(300); switchView('dashboard'); await wait(300); }
   // ── personalizar un ejercicio eligiendo otro de la biblioteca ──
   { const lib2=S.library.find(l=>l.id!=='lsq'&&!/sentadilla/i.test(l.name)); S.videos[lib2.id]='https://youtu.be/abc123';
     openExerciseOverrideModal('u1','r1','Día 1','x1',1); await wait(200);
@@ -1038,6 +1057,9 @@
     ok((D.personal.u2?.goals||[]).length===2&&D.personal.u2.goals.find(g=>g.type==='otro')?.text==='Jugar en primera','ficha: objetivos guardados en personal/u2');
     ok(!(D.personal.admin1?.goals)&&!(D.personal.u1?.goals||[]).some(g=>g.text==='Jugar en primera'),'ficha: no se guardan en el profe ni en otro atleta');
     ok(/Jugar en primera/.test(document.querySelector('.gl-card')?.innerText||''),'ficha: se ven en el perfil del atleta');
+    editBodyMeasure('u2'); await wait(300); ['','', '80','38,5','16'].forEach((v,i)=>{ if(v) document.getElementById('ask-f'+i).value=v; }); document.getElementById('ask-ok').click(); await wait(500);
+    { const p=JSON.parse(localStorage.getItem('__db')).personal, b=Object.values(p.u2.bodyComp||{}); ok(b.length===1&&b[0].muscle===38.5&&!p.admin1?.bodyComp&&!p.u1?.bodyComp&&/38,5 kg/.test(document.getElementById('body-card')?.innerText||''),'ficha: el profe carga la composición corporal en personal/u2');
+      ok(JSON.parse(localStorage.getItem('__db')).users.u2.weight===80&&/80/.test(document.querySelector('.af-line').innerText),'ficha: la medición actualiza el peso del perfil de ese atleta'); }
     txtBad('ficha con objetivos'); goBackFromAthleteDetail(); await wait(400); }
   // ── revisión general: carga semanal sin depender de la hora, y texto de atletas escapado ──
   { const dAgo=n=>{const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-n); return toLocalDateStr(d);};
@@ -1264,6 +1286,32 @@
       await adminSetRealRoutineWeek('u0',1); await wait(300); ok(/^Semana 1 de 4/.test(title())&&athleteWeekOn(U('u0'))===5,'marcar semana: no retrocede más allá del inicio de la rutina actual');
       await adminSetRealRoutineWeek('u0',8); await writeRoutineAssignment('u0',r1,[1,3,4],U('u0').routineAssignedDate); await wait(200); renderMain();
       ok(/^Semana 4 de 4/.test(title())&&U('u0').routineAssignmentHistory.length===2&&U('u0').trainingWeekdays.join()==='1,3,4','días de gimnasio: cambiarlos no mueve la semana ni duplica la planificación'); }
+    localStorage.setItem('__db',before); S._routineWeekPreview={}; S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
+  // ── agregar una planificación anterior: cada carga sigue en su planificación y su semana ──
+  { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };
+    const DB=()=>JSON.parse(localStorage.getItem('__db')), rec=(n,kg)=>({date:day(n),done:true,exercises:{x1:{load:kg,checked:true}}});
+    const load=async(user,personal)=>{ const D=JSON.parse(before); Object.assign(D.users.u0,{trainingStartDate:day(-9),routineAssignedDate:day(-9)},user); delete D.users.u0.routinePauses; Object.assign(D.personal.u0,personal);
+      localStorage.setItem('__db',JSON.stringify(D)); S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; S._routineWeekPreview={}; await ensureAdminAthletes(); switchView('atletas'); await wait(700); openAtleta('u0','rutina'); await wait(1100); };
+    const add=async n=>{ S._atletaHistOpen=true; toggleAddPastPhaseForm('u0'); await wait(200); document.getElementById('add-past-phase-routine-u0').value=rid; document.getElementById('add-past-phase-date-u0').value=day(n); await addPastRoutinePhase('u0'); await wait(400); };
+    const A=()=>S.adminAthletes.find(x=>x.uid==='u0'), title=()=>document.querySelector('.wk-t')?.innerText||'', kg=(w)=>getPhaseSessionRecord(A(),DB().personal.u0.history,w,'Día 1')?.exercises.x1.load, old=(i,w)=>getPastPhaseSessionRecord(A(),DB().personal.u0.history,i,w,'Día 1')?.exercises.x1.load;
+    const rid=JSON.parse(before).users.u0.routineAssignmentHistory[0].routineId, ph={...JSON.parse(before).users.u0.routineAssignmentHistory[0],startDate:day(-9),startWeek:1};
+    // 1) dos semanas de la rutina actual; la anterior arrancó 30 días antes
+    await load({assignedRoutine:rid,routineAssignmentHistory:[ph]},{history:{_sessionLogs:[],'w1-Día 1':rec(-8,'80'),'w2-Día 1':rec(-1,'85')},routineOverrides:{[rid]:{'Día 1':{x1:{fromWeek:2,name:'Otro'}}}}});
+    const t0=title(); await add(-39); let f=getCurrentPhaseStartWeek(A());
+    ok(t0&&title()===t0,'planificación anterior: la semana actual no cambia ('+t0+' → '+title()+')');
+    ok(f===6&&kg(f)==='80'&&kg(f+1)==='85'&&!DB().personal.u0.history['w1-Día 1'],'planificación anterior: las cargas siguen en la rutina actual (inicio '+f+', '+kg(f)+', '+kg(f+1)+')');
+    ok(![1,2,3,4,5].some(w=>old(0,w)),'planificación anterior: no se queda con cargas de la actual');
+    ok(DB().personal.u0.routineOverrides[rid]['Día 1'].x1.fromWeek===7,'planificación anterior: el ejercicio personalizado sigue desde la misma semana');
+    // 2) otra más, antes de esa; y fechas que no van
+    await add(-60); f=getCurrentPhaseStartWeek(A()); ok(DB().users.u0.routineAssignmentHistory.length===3&&title()===t0&&kg(f)==='80'&&kg(f+1)==='85','planificación anterior: una segunda tampoco mueve nada');
+    { const s=localStorage.getItem('__db'); await add(-60); await add(-2); ok(localStorage.getItem('__db')===s,'planificación anterior: no acepta una fecha repetida ni posterior a la rutina actual'); }
+    // 3) reparar: lo cargado ANTES de la rutina actual ya tiene la semana de la vieja; lo archivado cambia de número con su planificación
+    await load({assignedRoutine:rid,routineAssignmentHistory:[ph]},{history:{_sessionLogs:[],'w1-Día 1':rec(-8,'80'),'w3-Día 1':rec(-20,'60'),'p0-w2-Día 1':rec(-3,'77')}});
+    await add(-39); f=getCurrentPhaseStartWeek(A()); ok(old(0,3)==='60'&&kg(f)==='80'&&DB().personal.u0.history['p1-w'+(f+1)+'-Día 1']?.exercises.x1.load==='77','planificación anterior: lo viejo aparece en la anterior y lo archivado sigue a la suya');
+    // 4) asignada antes de que existiera el historial, y sin señal no se guarda la mitad
+    await load({assignedRoutine:rid,routineAssignmentHistory:[]},{history:{_sessionLogs:[],'w1-Día 1':rec(-8,'80')}});
+    { const s=localStorage.getItem('__db'); window.__NET='fail'; await add(-30); window.__NET='ok'; ok(localStorage.getItem('__db')===s,'planificación anterior: si falla el guardado no cambia nada'); }
+    await add(-30); f=getCurrentPhaseStartWeek(A()); ok(DB().users.u0.routineAssignmentHistory.length===2&&f===4&&kg(f)==='80','planificación anterior: con una rutina asignada antes del historial ('+f+')');
     localStorage.setItem('__db',before); S._routineWeekPreview={}; S.adminAthletes=null; S.dashAthletes=null; S.adminAthletesLoaded=false; await ensureAdminAthletes(); }
   // ── pausar la rutina (lesión): la semana se congela, reanudar sigue en la misma, y entrenar la saca sola ──
   { const before=localStorage.getItem('__db'); const day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); };

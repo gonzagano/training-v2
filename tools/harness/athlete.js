@@ -298,6 +298,39 @@
     ok(it&&/110/.test(it.innerText)&&/120/.test(it.innerText)&&it.querySelector('.gl-bar i').style.width==='50%','objetivos: la sentadilla avanza sola con el RM (100 → 110 de 120 = 50%)');
     txtBad('inicio con objetivos');
     if(keepRM==null) delete S.oneRM.sentadilla_barra; else S.oneRM.sentadilla_barra=keepRM; }
+  // ── composición corporal: se lee el informe, se confirma, y mueve los objetivos (números inventados) ──
+  { const keep={goals:S.goals,body:S.bodyComp,weight:S.userData.weight,read:window.readPdfItems}, day=n=>{ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()+n); return toLocalDateStr(d); }, dmy=s=>s.split('-').reverse().join('.')+'. 10:30';
+    const report=(date,o={})=>{ const v={water:'45,0',prot:'12,2',min:'4,30',fat:'15,0',kg:'76,5',mus:'34,9',pct:'19,6',...o}; return [['[InBody270S]',48,5],[dmy(date),43.7,9.3],[v.water,43.6,16.1],['37,0~45,2',49.4,16],[v.prot,43.6,18.4],[v.min,43.6,20.8],[v.fat,43.6,23.2],[v.kg,43.6,25.5],[v.kg,33.6,35.6],[v.mus,30,38.6],[v.fat,35.6,41.6],['25,0',30.3,49.9],[v.pct,36.4,54.2],['28,0',30.3,52.9],[v.kg,15,88.6],[v.mus2||v.mus,15,92.1],[v.pct,15,95.7]]; };
+    const m=parseInBody(report(day(-20)));
+    ok(m&&m.date===day(-20)&&m.weight===76.5&&m.muscle===34.9&&m.fat===15,'informe: lee fecha, peso, músculo y grasa');
+    ok(!parseInBody(report(day(-20),{water:'54,0'}))&&!parseInBody(report(day(-20),{mus2:'39,4'}))&&!parseInBody(report(day(-20)).slice(1)),'informe: si los números no cierran o es de otro modelo, no inventa');
+    S.goals=[{type:'masa_muscular',start:null,startDate:day(-30),target:null,pct:50}]; S.bodyComp={}; switchView('dashboard'); await wait(300);
+    const goal=t=>[...document.querySelectorAll('.gl-list:not(.bc-tiles) .gl-it')].find(x=>x.innerText.includes(t));
+    ok(/50%/.test(goal('Ganar masa muscular')?.innerText||''),'objetivos: el "Ganar masa muscular" marcado a mano no se pierde');
+    openGoalsEditor('self'); await wait(150); toggleGoal('masa_adiposa'); setGoalField('masa_muscular','target','36,9'); setGoalField('masa_adiposa','target','13'); S._goalsEdit.list.forEach(g=>g.startDate=day(-30)); await saveGoals(); await wait(300);
+    ok(/Disminuir masa adiposa/.test(document.querySelector('.home-cards').innerText)&&document.getElementById('body-card'),'objetivos: "Disminuir masa adiposa" está en la lista y aparece la composición corporal');
+    const up=async(items,fix)=>{ window.readPdfItems=async()=>{ if(!items) throw new Error('roto'); return items; }; bodyPdfChosen({files:[{}],value:''},'self'); await wait(350); if(fix) fix(); document.getElementById('ask-ok')?.click(); await wait(450); };
+    const F=(i,v)=>{ document.getElementById('ask-f'+i).value=v; };
+    let shown; await up(report(day(-20)),()=>{ shown=[0,1,2,3,4].map(i=>document.getElementById('ask-f'+i).value).join('|'); });
+    ok(shown===[day(-20),'InBody','76,5','34,9','15'].join('|'),'informe: muestra los números para confirmar ('+shown+')');
+    const P=()=>JSON.parse(localStorage.getItem('__db')).personal.u1.bodyComp||{};
+    ok(P()[day(-20)+'-inbody']?.fat===15&&Object.keys(P()).length===1,'informe: queda guardado en personal/u1');
+    await up(report(day(-1),{water:'46,0',fat:'14,0',mus:'35,9',pct:'18,3'}));
+    ok(goal('Disminuir masa adiposa')?.querySelector('i').style.width==='50%'&&goal('Ganar masa muscular')?.querySelector('i').style.width==='50%','objetivos: avanzan solos con la medición nueva (15 → 14 de 13 y 34,9 → 35,9 de 36,9 = 50%)');
+    await up(null,()=>{ F(0,day(0)); F(1,'Antropometría'); F(2,'76'); F(3,'36'); F(4,'20'); });
+    ok(P()[day(0)+'-antro']?.fat===20&&goal('Disminuir masa adiposa')?.querySelector('i').style.width==='50%','objetivos: una medición con otro método no se mezcla con las del InBody');
+    const W=()=>JSON.parse(localStorage.getItem('__db')).users.u1.weight; ok(W()===76&&S.userData.weight===76,'medición: actualiza el peso del perfil');
+    await saveMyProfileField('weight','74'); await wait(200);
+    editBodyMeasure('self',day(0)+'-antro'); await wait(250); F(4,'20,5'); document.getElementById('ask-ok').click(); await wait(450);
+    ok(P()[day(0)+'-antro'].fat===20.5&&W()===74,'medición: corregir la grasa no pisa el peso cargado a mano');
+    editBodyMeasure('self',day(-20)+'-inbody'); await wait(250); F(2,'79'); document.getElementById('ask-ok').click(); await wait(450);
+    ok(P()[day(-20)+'-inbody'].weight===79&&W()===74,'medición: una que no es la última no cambia el peso del perfil');
+    editBodyMeasure('self'); await wait(250); F(2,'76'); F(3,'50'); F(4,'40'); document.getElementById('ask-ok').click(); await wait(450);
+    ok(document.getElementById('ask-overlay')&&Object.keys(P()).length===3,'medición: no guarda números imposibles'); document.getElementById('ask-cancel').click(); await wait(300);
+    ok(document.querySelectorAll('#body-card .bc-row').length===3&&document.documentElement.scrollWidth<=innerWidth,'composición corporal: se ve el historial, sin scroll horizontal'); txtBad('inicio con composición corporal');
+    deleteBodyMeasure('self',day(0)+'-antro'); confirmModalConfirm(); await wait(400); ok(Object.keys(P()).length===2&&S.bodyComp[day(-1)+'-inbody'],'medición: se borra solo la elegida');
+    switchView('settings'); await wait(300); ok(document.getElementById('body-card'),'perfil del atleta: tiene la composición corporal');
+    window.readPdfItems=keep.read; const D=JSON.parse(localStorage.getItem('__db')); delete D.personal.u1.bodyComp; D.users.u1.weight=S.userData.weight=keep.weight; D.personal.u1.goals=keep.goals||[]; localStorage.setItem('__db',JSON.stringify(D)); S.goals=keep.goals||[]; S.bodyComp=keep.body; }
   // ── revisión: con rutina propia y equipo, el Calendario muestra el equipo ──
   { switchView('calendar'); await wait(500);
     ok(!/no estás vinculado/.test(document.getElementById('main').innerText)&&/Handball/.test(document.querySelector('.page-subtitle')?.innerText||''),'calendario: el atleta con rutina propia ve el calendario de su equipo');

@@ -85,4 +85,6 @@ export async function updateDoc(ref, ...args){
   }
   persist(db);
 }
+// Todo o nada, como el real: si una escritura falla, se vuelve a como estaba.
+export function writeBatch(){ const ops=[]; return { update(ref,...args){ ops.push([ref,args]); return this; }, async commit(){ const before=localStorage.getItem(KEY); try{ for(const [ref,args] of ops) await updateDoc(ref,...args); }catch(e){ localStorage.setItem(KEY,before); throw e; } } }; }
 export async function deleteDoc(ref){ const db=load(); if(db[ref.col]) delete db[ref.col][ref.id]; persist(db); }

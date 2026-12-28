@@ -2030,6 +2030,30 @@ input[data-inh="1"]::placeholder{color:var(--text2);opacity:.75;font-weight:600}
 .gl-h span b{font-size:13px}
 .gl-bar{height:7px;border-radius:4px;background:var(--bg3);overflow:hidden}
 .gl-bar i{display:block;height:100%;border-radius:4px;background:var(--accent);transition:width .3s}
+/* Composición corporal */
+.gl-list.bc-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gl-it.bc-it{background:var(--bg3);border-radius:10px;padding:11px 12px 12px;gap:3px}
+.bc-it b{font-size:13px;font-weight:600;color:var(--text2)}
+.bc-v{font-family:var(--font-num);font-size:22px;font-weight:800;color:var(--text)}
+.bc-it small{font-size:13px;color:var(--text2)}
+.bc-it svg{margin-top:6px;max-width:100%}
+.bc-list{margin-top:12px;max-height:260px;overflow-y:auto}
+.bc-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--border)}
+.bc-open{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;text-align:left;background:none;border:0;padding:10px 0;font-family:inherit;cursor:pointer;color:var(--text)}
+.bc-open b{font-size:13px;font-weight:700}
+.bc-open span{font-size:13px;color:var(--text2)}
+.bc-del{width:40px;height:40px;flex-shrink:0;border:0;background:none;color:var(--text3);font-size:22px;cursor:pointer}
+.bc-empty{font-size:13px;color:var(--text3)}
+.bc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+/* Recordatorio a un atleta puntual */
+.rem-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;cursor:default}
+.rem-acts>span{font-size:13px;color:var(--text2);margin-right:2px}
+.rem-acts .abtn:disabled{opacity:.5}
+.rem-it{flex-wrap:wrap;cursor:pointer}
+.rem-it .rem-acts{flex-basis:100%;margin-bottom:0}
+@media(max-width:899px){.rem-it .rem-acts{gap:6px}.rem-it .rem-acts .abtn{padding:0 12px}}
+.rem-st{display:flex;gap:8px;font-size:11px}
+.gl-empty+#body-card{margin-top:14px}
 .gl-empty{cursor:pointer;margin-bottom:0}
 .gl-ic{background:var(--accent-dim);color:var(--accent-text)}
 [data-theme="dark"] .gl-ic{color:var(--text)}

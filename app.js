@@ -1,7 +1,7 @@
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut as fbSignOut, onAuthStateChanged, deleteUser, EmailAuthProvider, reauthenticateWithCredential, sendPasswordResetEmail, updatePassword }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, orderBy, serverTimestamp, arrayUnion, FieldPath }
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, orderBy, serverTimestamp, arrayUnion, FieldPath, writeBatch }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 // Dibujo del mapa de molestias (aparte por tamaño). Si se cambia body-art.js, subir el ?v=
 // (el service worker guarda para siempre lo que lleva ?v=).
@@ -1323,6 +1323,7 @@ onAuthStateChanged(auth, async (user) => {
     if (d.coachNotes) S.coachNotes = d.coachNotes;
     if (d.reportNotes) S.reportNotes = d.reportNotes; // notas privadas del profe para los informes
     if (d.goals) S.goals = d.goals;
+    if (d.bodyComp) S.bodyComp = d.bodyComp;
     if (d.notifications) S.notifications = d.notifications;
     if (d.currentWeek) S.currentWeek = d.currentWeek;
     // BUG encontrado y corregido acá — la causa real de "siempre me dice
@@ -3238,6 +3239,7 @@ async function refreshAthleteDataIfStale() {
     const uSnap = await getDoc(doc(db,'users',S.user.uid));
     if(!uSnap.exists()) return;
     const before = JSON.stringify([S.userData, S.assignedRoutine?.sessions, S.personalExtras, S.routineOverrides]);
+    const phases = u=>JSON.stringify((u?.routineAssignmentHistory||[]).map(ph=>[ph.startDate, ph.startWeek])), oldPhases = phases(S.userData);
     S.userData = uSnap.data();
     const pSnap = await getDoc(doc(db,'personal',S.user.uid));
     if(pSnap.exists()) {
@@ -3245,6 +3247,8 @@ async function refreshAthleteDataIfStale() {
       S.personalExtras = d.personalExtras || {};
       S.routineOverrides = d.routineOverrides || {};
       S.coachNotes = d.coachNotes || {};
+      // El profe tocó las planificaciones: las cargas pueden haber cambiado de número de semana.
+      if(phases(S.userData)!==oldPhases && d.history && !hasPendingSaves()) S.history = {_sessionLogs:[], ...d.history};
     }
     const assignedId = S.userData.assignedRoutine || null;
     if(assignedId) {
@@ -11379,15 +11383,18 @@ async function setAthleteBasic(uid, field, value) {
   if(a && (a[field]??null)===v) return;
   try {
     await setDoc(doc(db,'users',uid), {[field]:v}, {merge:true});
-    if(a) a[field] = v;
-    const d = (S.dashAthletes||[]).find(x=>x.uid===uid); if(d) d[field] = v;
-    if(S.atletaView?.uid===uid) S.atletaView[field] = v;
-    if(S.viewingAthlete?.uid===uid && S.viewingAthlete.userData) S.viewingAthlete.userData[field] = v;
+    applyAthleteBasic(uid, field, v);
     showToast('✓ Guardado');
     renderMain();
   } catch(e) { showToast('Error al guardar'); }
 }
 window.setAthleteBasic = setAthleteBasic;
+// Refleja el dato ya guardado en todas las copias del atleta que hay en memoria.
+function applyAthleteBasic(uid, field, v) {
+  [S.adminAthletes, S.dashAthletes].forEach(l=>{ const x = (l||[]).find(y=>y.uid===uid); if(x) x[field] = v; });
+  if(S.atletaView?.uid===uid) S.atletaView[field] = v;
+  if(S.viewingAthlete?.uid===uid && S.viewingAthlete.userData) S.viewingAthlete.userData[field] = v;
+}
 
 // Teléfono del atleta (para abrir WhatsApp directo). Se guarda internacional: "+5492215551234".
 // Sin "+": un número argentino de 10 cifras (característica + número) recibe +54 9; se sacan el 0 y el 15 de adelante.
@@ -11873,10 +11880,10 @@ function renderAtletaDetail(a) {
   </div>`;
 
   if (sub === 'rutina') html += renderAtletaRutina(a);
-  else if (sub === 'wellness') html += `<button class="load-cta" onclick="openProxyForm('${a.uid}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cargar wellness y carga de ${String((a.name||'').split(' ').slice(-1)[0]||'este atleta').replace(/</g,'&lt;')}</span></button>` + renderGroupWellness(getEffectiveGroupUids(a), {compareOnly: !!a.compareTeamId, selfUid: a.uid});
+  else if (sub === 'wellness') html += `<button class="load-cta" onclick="openProxyForm('${a.uid}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cargar wellness y carga de ${String((a.name||'').split(' ').slice(-1)[0]||'este atleta').replace(/</g,'&lt;')}</span></button>` + remindBtnsHtml(a.uid) + renderGroupWellness(getEffectiveGroupUids(a), {compareOnly: !!a.compareTeamId, selfUid: a.uid});
   else if (sub === 'stats') html += renderAthleteStatsTab(a);
   else if (sub === 'evals') html += renderEvals();
-  else html += goalsCardHtml(a.uid) + renderPerfilTab(a);
+  else html += remindBtnsHtml(a.uid) + goalsCardHtml(a.uid) + bodyCardHtml(a.uid) + renderPerfilTab(a);
   return html;
 }
 window.renderAtletaDetail = renderAtletaDetail;
@@ -12558,36 +12565,80 @@ function toggleAddPastPhaseForm(uid) {
 }
 window.toggleAddPastPhaseForm = toggleAddPastPhaseForm;
 
+// Mete un tramo anterior en el historial. Si hacen falta semanas antes de la 1, todo lo que se
+// guarda por número de semana (tramos, cargas, ejercicios personalizados) se corre `delta` semanas
+// junto con el ancla: así cada carga sigue en su tramo y la semana que ve el atleta no cambia.
+// Devuelve {user, fp} para guardar, o {error}.
+function planPastPhase(u, p, phase) {
+  let hist = [...(u.routineAssignmentHistory||[])];
+  const anchor = u.trainingStartDate || u.routineAssignedDate || null;
+  if(!hist.length && u.assignedRoutine) { // asignada antes de que existiera el historial
+    const cur = S.routines.find(r=>r.id===u.assignedRoutine);
+    hist = [{routineId:u.assignedRoutine, routineName:cur?.name||'Rutina', startDate:u.routineAssignedDate||anchor||todayLocal(), startWeek:1,
+      durationWeeks:getRoutineDurationWeeks(cur), trainingWeekdays:u.trainingWeekdays||[], continuesFromRoutineId:null}];
+  }
+  if(hist.some(ph=>ph.startDate===phase.startDate)) return {error:'Ya hay una planificación que arranca ese día'};
+  const at = hist.findIndex(ph=>ph.startDate>phase.startDate);
+  if(at<0 && (hist.length || phase.startDate>todayLocal())) return {error:'Tiene que arrancar antes que la rutina actual'};
+  const first = hist[0]?.startDate, next = hist[at], idx = Math.max(0, at);
+  const gap = next ? Math.ceil((new Date(next.startDate+'T12:00:00')-new Date(phase.startDate+'T12:00:00'))/604800000 - 0.01) : 0; // -0.01: cambio de hora
+  const delta = at===0 ? Math.max(0, gap+1-(next.startWeek||1)) : 0;
+  const startWeek = next ? Math.max(at>0 ? (hist[at-1].startWeek||1) : 1, (next.startWeek||1)+delta-gap) : 1;
+  hist = hist.map(ph=>({...ph, startWeek:(ph.startWeek||1)+delta}));
+  hist.splice(idx, 0, {...phase, startWeek});
+  let newAnchor = phase.startDate;
+  if(anchor && next) { const d = new Date(anchor+'T12:00:00'); d.setDate(d.getDate()-7*delta); newAnchor = toLocalDateStr(d); }
+  const h = p?.history||{}, moved = {}, stay = []; // moved: {clave nueva: clave vieja}
+  Object.keys(h).forEach(k=>{
+    const m = /^(?:p(\d+)-)?w(\d+)-([\s\S]*)$/.exec(k); if(!m) return;
+    if(m[1]!==undefined) { moved[`p${+m[1]>=idx ? +m[1]+1 : m[1]}-w${+m[2]+delta}-${m[3]}`] = k; return; }
+    // Lo registrado antes de la primera planificación conocida es de la que se agrega: ya tiene su semana.
+    if(at===0 && h[k]?.date && String(h[k].date).slice(0,10)<first) stay.push(k); else moved[`w${+m[2]+delta}-${m[3]}`] = k;
+  });
+  stay.forEach(k=>{ moved[moved[k] ? `p${idx}-${k}` : k] = k; });
+  const fp = [];
+  Object.entries(moved).forEach(([to,from])=>{ if(to!==from) fp.push([['history',to], h[from]]); });
+  Object.values(moved).forEach(k=>{ if(!moved[k]) fp.push([['history',k], deleteField()]); });
+  if(delta) {
+    const known = new Set([u.assignedRoutine, ...(u.routineAssignmentHistory||[]).map(ph=>ph.routineId)]);
+    Object.entries(p?.routineOverrides||{}).forEach(([rid,ss])=>{ if(known.has(rid)) Object.entries(ss||{}).forEach(([sn,exs])=>Object.entries(exs||{}).forEach(([ex,o])=>{
+      if(o?.fromWeek) fp.push([['routineOverrides',rid,sn,ex,'fromWeek'], o.fromWeek+delta]); })); });
+  }
+  return {user:{routineAssignmentHistory:hist, trainingStartDate:newAnchor}, fp};
+}
+
+let addingPastPhase = false;
 async function addPastRoutinePhase(uid) {
   const routineId = document.getElementById('add-past-phase-routine-'+uid)?.value;
   const startDate = document.getElementById('add-past-phase-date-'+uid)?.value;
   if(!routineId || !startDate) { showToast('Elegí la rutina y la fecha'); return; }
-  const a = S.adminAthletes.find(x=>x.uid===uid); if(!a) return;
-  const routine = S.routines.find(r=>r.id===routineId);
-  if(!routine) return;
-  let hist = Array.isArray(a.routineAssignmentHistory) ? [...a.routineAssignmentHistory] : [];
-  // Si esta fecha es más vieja que el ancla actual, el ancla se corre para
-  // atrás — y hay que recalcular el startWeek de TODOS los tramos relativo
-  // a la nueva, para que no queden desalineados con su propia progresión.
-  const newAnchor = (!a.trainingStartDate || startDate < a.trainingStartDate) ? startDate : a.trainingStartDate;
-  hist.push({
-    routineId, routineName: routine.name, startDate, startWeek: 1,
-    durationWeeks: getRoutineDurationWeeks(routine), trainingWeekdays: [],
-    continuesFromRoutineId: null,
-    routineSnapshot: JSON.parse(JSON.stringify(routine)),
-  });
-  hist.sort((x,y)=>x.startDate.localeCompare(y.startDate));
-  hist = hist.map(ph=>({...ph, startWeek: athleteWeekOn({trainingStartDate:newAnchor, routinePauses:a.routinePauses}, ph.startDate)}));
-  const update = { routineAssignmentHistory: hist, trainingStartDate: newAnchor };
+  const a = S.adminAthletes.find(x=>x.uid===uid), routine = S.routines.find(r=>r.id===routineId);
+  if(!a || !routine || addingPastPhase) return;
+  addingPastPhase = true;
   showToast('Guardando…');
   try {
-    await setDoc(doc(db,'users',uid), update, {merge:true});
-    Object.assign(a, update);
-    if(S.viewingAthlete?.uid===uid) Object.assign(S.viewingAthlete.userData, update);
+    // Se relee antes de mover: el atleta puede haber cargado algo recién.
+    const uRef = doc(db,'users',uid), pRef = doc(db,'personal',uid);
+    const [uSnap, pSnap] = await Promise.all([getDoc(uRef), getDoc(pRef)]);
+    const plan = planPastPhase(uSnap.data()||{}, pSnap.exists() ? pSnap.data() : null, {
+      routineId, routineName: routine.name, startDate, durationWeeks: getRoutineDurationWeeks(routine), trainingWeekdays: [],
+      continuesFromRoutineId: null, routineSnapshot: JSON.parse(JSON.stringify(routine)),
+    });
+    if(plan.error) { showToast(plan.error); return; }
+    // Los dos documentos juntos: si se guardara uno solo, las cargas quedarían en otra semana.
+    const batch = writeBatch(db);
+    batch.update(uRef, plan.user);
+    if(plan.fp.length) batch.update(pRef, ...plan.fp.flatMap(([segs,v])=>[new FieldPath(...segs), v]));
+    await batch.commit();
+    Object.assign(a, plan.user);
+    if(S.viewingAthlete?.uid===uid) Object.assign(S.viewingAthlete.userData, plan.user);
+    if(S._routineWeekPreview) delete S._routineWeekPreview[uid];
     S._addPastPhaseFormUid = null;
+    if(plan.fp.length) { const fresh = await getDoc(pRef); a._personal = fresh.data(); }
     showToast('✓ Planificación anterior agregada');
     renderMain();
   } catch(e) { showToast('Error al guardar: '+e.message); }
+  finally { addingPastPhase = false; }
 }
 window.addPastRoutinePhase = addPastRoutinePhase;
 
@@ -13367,7 +13418,7 @@ function renderSettings() {
       <div class="settings-lbl">${rm.label}</div>
       <input class="abtn" type="number" style="text-align:right;width:80px" value="${S.oneRM?.[rm.id]||''}" placeholder="kg" onblur="saveOneRM('${rm.id}',this.value)" onkeydown="if(event.key==='Enter')this.blur()">
     </div>`).join('')}
-  </div>`}
+  </div>${bodyCardHtml('self')}`}
   ${isTeamAthlete() ? '' : `<div class="card">
     <div class="admin-section-title" style="padding:12px 14px;font-size:11px;font-weight:600;color:var(--text3);">Semana actual</div>
     <div class="settings-item">
@@ -14069,12 +14120,13 @@ function renderReminderScreen() {
   </div>
   <div class="admin-section">
     <div class="admin-section-title" style="color:var(--amber)">${craftIconSvg('alert','var(--amber)',12)} Faltan ${pending.length} de ${athletes.length}</div>
-    ${pending.length?pending.map(p=>`<div class="admin-item" style="cursor:pointer" onclick="adminOpenAthleteDash('${p.a.uid}')">
-      <div class="admin-item-lbl">${p.a.name||p.a.email}</div>
-      <div style="font-size:11px;color:var(--text3);display:flex;gap:8px">
+    ${pending.length?pending.map(p=>`<div class="admin-item rem-it" onclick="adminOpenAthleteDash('${p.a.uid}')">
+      <div class="admin-item-lbl">${escHtml(p.a.name||p.a.email)}</div>
+      <div class="rem-st">
         <span style="color:${p.wellnessOk?'var(--green)':'var(--amber)'}">${p.wellnessOk?'✓':'✗'} wellness</span>
         <span style="color:${p.loadOk?'var(--green)':'var(--amber)'}">${p.loadOk?'✓':'✗'} carga</span>
       </div>
+      ${remindBtnsHtml(p.a.uid, p.wellnessOk?['carga']:p.loadOk?['wellness']:undefined)}
     </div>`).join(''):`<div style="padding:12px 16px;font-size:13px;color:var(--green)">✓ Completaron todos.</div>`}
   </div>
   ${pending.length?`<div class="wellness-card">
@@ -14093,16 +14145,32 @@ function renderReminderScreen() {
 }
 window.renderReminderScreen = renderReminderScreen;
 
-async function sendInAppReminder() {
-  const txt = document.getElementById('reminder-msg-txt');
-  const msg = txt ? txt.value.trim() : '';
-  if(!msg) { showToast('Escribí un mensaje'); return; }
-  const pendingUids = S._reminderPendingUids || [];
-  if(!pendingUids.length) { showToast('No hay nadie pendiente'); return; }
-  const today = todayLocal();
+// Recordatorio a un atleta puntual: wellness, carga, o los dos (pantalla Recordatorios y ficha).
+const REMINDERS = {
+  wellness: ['Wellness', 'Acordate de completar tu wellness de hoy.'],
+  carga: ['Carga', 'Acordate de cargar tu entrenamiento de hoy: duración y RPE.'],
+  ambos: ['Los dos', 'Acordate de completar tu wellness y de cargar tu entrenamiento de hoy.'],
+};
+function remindBtnsHtml(uid, kinds=['wellness','carga','ambos']) {
+  return `<div class="rem-acts" onclick="event.stopPropagation()"><span>Recordar</span>${kinds.map(k=>`<button class="abtn" data-remind="${k}" onclick="remindAthlete('${uid}','${k}',this)">${REMINDERS[k][0]}</button>`).join('')}</div>`;
+}
+async function remindAthlete(uid, kind, btn) {
+  const a = [...(S.dashAthletes||[]), ...(S.adminAthletes||[])].find(x=>x.uid===uid), who = a?.name||a?.email||'el atleta';
+  if(btn) btn.disabled = true; // un doble toque no manda dos avisos
   showToast('Enviando…');
+  const {sentCount, pushResult:p} = await deliverReminder([uid], REMINDERS[kind][1]);
+  if(btn) btn.disabled = false;
+  if(p.sent) { showToast(`✓ Recordatorio enviado al celular de ${who}`); return; }
+  const why = p.error ? p.errorDetail : p.attempted===0 ? 'todavía no activó las notificaciones (las activa en Ajustes).' : p.failReason||'ese celular ya no tiene las notificaciones activadas.';
+  showConfirmModal({title:'Recordatorio para '+who, message:(sentCount ? 'Le quedó en la campanita de la app, pero no le llegó al celular: ' : 'No salió: ')+why});
+}
+window.remindAthlete = remindAthlete;
+
+// Deja el mensaje en la campanita de cada atleta y manda el aviso al celular.
+async function deliverReminder(uids, msg) {
+  const today = todayLocal();
   let sentCount = 0;
-  for(const uid of pendingUids) {
+  for(const uid of uids) {
     try {
       const ref = doc(db,'personal',uid);
       const snap = await getDoc(ref);
@@ -14112,7 +14180,17 @@ async function sendInAppReminder() {
       sentCount++;
     } catch(e) {}
   }
-  const pushResult = await sendPushToUids(pendingUids, {title:'G-Metrics · Recordatorio', body:msg});
+  return {sentCount, pushResult: await sendPushToUids(uids, {title:'G-Metrics · Recordatorio', body:msg})};
+}
+
+async function sendInAppReminder() {
+  const txt = document.getElementById('reminder-msg-txt');
+  const msg = txt ? txt.value.trim() : '';
+  if(!msg) { showToast('Escribí un mensaje'); return; }
+  const pendingUids = S._reminderPendingUids || [];
+  if(!pendingUids.length) { showToast('No hay nadie pendiente'); return; }
+  showToast('Enviando…');
+  const {sentCount, pushResult} = await deliverReminder(pendingUids, msg);
   // OJO ACÁ — bug real encontrado y corregido esta sesión: antes, si HABÍA
   // gente con notificaciones activadas (attempted>0) pero el envío fallaba
   // igual por otro motivo (típicamente claves VAPID mal configuradas en
@@ -19477,7 +19555,8 @@ const GOAL_TYPES = [
   {id:'wellness_diario', g:0, label:'Completar el wellness todos los días', unit:'días esta semana', dec:0, perWeek:true, fixedTarget:7, cur:c=>{ const mon=goalWeekStart(), td=todayLocal(); return Object.keys(c.wellness).filter(d=>d>=mon&&d<=td&&getWellnessScore(c.wellness[d]).allFilled).length; }},
   {id:'bajar_peso', g:1, label:'Bajar de peso', unit:'kg', dec:1, lower:true, cur:c=>c.weight},
   {id:'subir_peso', g:1, label:'Subir de peso', unit:'kg', dec:1, cur:c=>c.weight},
-  {id:'masa_muscular', g:1, label:'Ganar masa muscular', manual:true},
+  {id:'masa_muscular', g:1, label:'Ganar masa muscular', unit:'kg', dec:1, body:'muscle', cur:(c,g)=>bodyGoal(c,'muscle',g).cur},
+  {id:'masa_adiposa', g:1, label:'Disminuir masa adiposa', unit:'kg', dec:1, lower:true, body:'fat', cur:(c,g)=>bodyGoal(c,'fat',g).cur},
   {id:'dormir', g:1, label:'Dormir mejor', unit:'h por noche', dec:1, perWeek:true, cur:c=>{ const v=[]; for(let i=0;i<7;i++){ const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-i); const w=c.wellness[toLocalDateStr(d)]; const h=parseFloat(String(w?.['sueño_horas']??'').replace(',','.')); if(isFinite(h)&&h>0) v.push(h); } return v.length ? Math.round(v.reduce((a,b)=>a+b,0)/v.length*10)/10 : null; }},
   {id:'lesion', g:1, label:'Volver de una lesión', manual:true},
   {id:'sin_dolor', g:1, label:'Jugar sin dolor', manual:true},
@@ -19491,26 +19570,34 @@ function goalNum(v) { const n = parseDecimal(v); return isFinite(n) ? n : null; 
 function goalWeekStart() { const d=new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate()-((d.getDay()+6)%7)); return toLocalDateStr(d); }
 // Datos de un atleta para calcular objetivos: 'self' (el atleta en su app) o un uid (el profe).
 function goalCtx(uid) {
-  if(uid==='self') return {evals:S.evals||{}, oneRM:S.oneRM||{}, logs:S.history?._sessionLogs||[], wellness:S.wellness||{}, weight:goalNum(S.userData?.weight), goals:S.goals||[]};
+  if(uid==='self') return {evals:S.evals||{}, oneRM:S.oneRM||{}, logs:S.history?._sessionLogs||[], wellness:S.wellness||{}, weight:goalNum(S.userData?.weight), goals:S.goals||[], body:S.bodyComp||{}};
   const a = (S.adminAthletes||[]).find(x=>x.uid===uid) || {};
   const p = a._personal || {};
   const cached = getAthleteEvals(uid);
-  return {evals:(cached&&Object.keys(cached).length?cached:p.evals)||{}, oneRM:p.oneRM||{}, logs:p.history?._sessionLogs||[], wellness:p.wellness||{}, weight:goalNum(a.weight), goals:p.goals||[]};
+  return {evals:(cached&&Object.keys(cached).length?cached:p.evals)||{}, oneRM:p.oneRM||{}, logs:p.history?._sessionLogs||[], wellness:p.wellness||{}, weight:goalNum(a.weight), goals:p.goals||[], body:p.bodyComp||{}};
+}
+// Punto de partida y valor actual de un objetivo del cuerpo, siempre con el MISMO método de medición:
+// la grasa de un InBody y la masa adiposa por pliegues no son comparables. Parte de la última
+// medición previa al objetivo o, si no había, de la primera que se cargue.
+function bodyGoal(c, key, g) {
+  const all = bodyList(c.body).filter(m=>m[key]!=null); if(!all.length) return {start:null, cur:null};
+  const base = g?.startDate ? (all.filter(m=>m.date<=g.startDate).pop() || all[0]) : all[all.length-1];
+  return {start:base[key], cur:all.filter(m=>m.method===base.method).pop()[key]};
 }
 function goalFmt(v, dec) { return v==null||!isFinite(v) ? '—' : cmpFmt(v, dec).replace(/,0$/,''); }
 // Avance de un objetivo: {cur, pct, txt}
 function goalProgress(g, c) {
   const t = GOAL_TYPES.find(x=>x.id===g.type); if(!t) return {pct:0, txt:''};
-  if(t.manual) {
+  if(t.manual || (t.body && g.pct!=null && !goalNum(g.target))) { // "Ganar masa muscular" se marcaba a mano: vale hasta que tenga meta en kg
     if(t.date && g.date) { const days=Math.round((new Date(g.date+'T12:00:00')-new Date(todayLocal()+'T12:00:00'))/86400000); return {pct:g.pct||0, txt: days>0 ? 'faltan '+days+' día'+(days===1?'':'s') : days===0 ? '¡es hoy!' : 'ya pasó'}; }
     return {pct:g.pct||0, txt:(g.pct||0)>=100 ? 'logrado' : (g.pct||0)+'%'};
   }
-  const cur = t.cur(c), target = t.fixedTarget || goalNum(g.target);
+  const cur = t.cur(c, g), target = t.fixedTarget || goalNum(g.target);
   if(cur==null || !target) return {cur, pct:0, txt: cur==null ? 'sin datos todavía' : goalFmt(cur,t.dec)+' '+t.unit};
   let pct;
   if(t.perWeek) pct = cur/target*100;
   else {
-    const start = goalNum(g.start);
+    const start = t.body ? bodyGoal(c, t.body, g).start : goalNum(g.start);
     const from = start!=null ? start : cur;
     pct = t.lower ? (from-cur)/(from-target)*100 : (cur-from)/(target-from)*100;
     if(t.lower ? cur<=target : cur>=target) pct = 100;
@@ -19534,6 +19621,107 @@ function goalsCardHtml(uid) {
   return `<section class="gl-card"><div class="gl-top"><span class="gl-k"><span class="gl-kic">${GOAL_SVG}</span>${who}</span><button class="gl-edit" onclick="openGoalsEditor('${uid}')">Editar</button></div>${goalsListHtml(uid)}</section>`;
 }
 window.goalsCardHtml = goalsCardHtml;
+
+// ── COMPOSICIÓN CORPORAL ───────────────────────────────────────────────────
+// personal/{uid}.bodyComp["2026-12-23-inbody"] = {date, method, weight, muscle, fat} (kg).
+// Del informe se guardan solo los números: el PDF trae el documento de la persona.
+const BODY_METHODS = {inbody:'InBody', antro:'Antropometría'};
+function bodyList(map) { return Object.values(map||{}).filter(m=>m&&m.date).sort((a,b)=>a.date.localeCompare(b.date)); }
+// Textos del PDF con su lugar en la hoja: [texto, x%, y%]. Se lee en el equipo, no se manda a ningún lado.
+async function readPdfItems(file) {
+  const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+  const lib = await import(base+'pdf.min.mjs');
+  lib.GlobalWorkerOptions.workerSrc = base+'pdf.worker.min.mjs';
+  const pdf = await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()), isEvalSupported:false}).promise;
+  try {
+    const page = await pdf.getPage(1), vp = page.getViewport({scale:1});
+    return (await page.getTextContent()).items.filter(i=>i.str.trim()).map(i=>[i.str.trim(), i.transform[4]/vp.width*100, 100-i.transform[5]/vp.height*100]);
+  } finally { pdf.destroy(); }
+}
+// Informe InBody 270: los rótulos son una imagen, así que cada número se reconoce por su lugar.
+// shortcut: solo este modelo; sumar otro cuando haya un informe de ejemplo. null = no se pudo leer con seguridad.
+function parseInBody(items) {
+  if(!items.some(i=>/^\[InBody270/.test(i[0]))) return null;
+  const num = s=>/^\d{1,3}[.,]\d{1,2}$/.test(s) ? parseFloat(s.replace(',','.')) : null;
+  const at = (x0,x1,y0,y1)=>items.filter(i=>num(i[0])!=null&&i[1]>=x0&&i[1]<=x1&&i[2]>=y0&&i[2]<=y1).sort((a,b)=>a[2]-b[2]).map(i=>num(i[0]));
+  const col = at(41,47,15,27), muscle = at(14,57,37.9,39.4), pct = at(14,57,53.3,55);
+  if(col.length!==5 || muscle.length!==1 || pct.length!==1) return null;
+  const [water, protein, minerals, fat, weight] = col;
+  // El propio informe permite controlar la lectura: las partes suman el peso, grasa/peso da el % y el músculo se repite en el historial.
+  if(Math.abs(water+protein+minerals+fat-weight)>0.3 || Math.abs(fat/weight*100-pct[0])>0.4 || !at(14,57,84,95).includes(muscle[0])) return null;
+  const d = items.map(i=>/^(\d{2})\.(\d{2})\.(\d{4})\./.exec(i[0])).find(Boolean), date = d ? `${d[3]}-${d[2]}-${d[1]}` : '';
+  return {date: d && +d[2]<=12 && date<=todayLocal() ? date : '', method:'inbody', weight, muscle:muscle[0], fat};
+}
+async function bodyPdfChosen(inp, uid) {
+  const file = inp.files?.[0]; inp.value = ''; if(!file) return;
+  showToast('Leyendo el informe…');
+  let m = null;
+  try { m = parseInBody(await window.readPdfItems(file)); } catch(e) { console.warn('Informe', e); }
+  showToast(m ? 'Revisá los números antes de guardar' : 'No pude leer este informe: cargá los números', 4000);
+  return editBodyMeasure(uid, null, m);
+}
+const bodyMap = uid=>(uid==='self' ? S.bodyComp : (S.adminAthletes||[]).find(x=>x.uid===uid)?._personal?.bodyComp) || {};
+async function saveBodyMeasures(uid, entries) { // entries: {clave: medición, o null para borrar}
+  const real = uid==='self' ? S.user.uid : uid;
+  await updateDocSafe(doc(db,'personal',real), {}, Object.entries(entries).map(([k,m])=>[['bodyComp',k], m||deleteField()]));
+  const next = {...bodyMap(uid)};
+  Object.entries(entries).forEach(([k,m])=>{ if(m) next[k] = m; else delete next[k]; });
+  if(uid==='self') S.bodyComp = next;
+  else { const a = (S.adminAthletes||[]).find(x=>x.uid===uid); if(a) { if(!a._personal) a._personal = {}; a._personal.bodyComp = next; } }
+}
+// Los números se confirman siempre antes de guardar, vengan del PDF o a mano.
+async function editBodyMeasure(uid, key, draft) {
+  let m = draft || bodyMap(uid)[key] || {date:todayLocal(), method:'inbody'};
+  const txt = v=>v==null ? '' : String(v).replace('.',',');
+  for(;;) {
+    const v = await askText({title: key ? 'Editar medición' : 'Confirmá la medición', confirmLabel:'Guardar', fields:[
+      {label:'Fecha', type:'date', value:m.date},
+      {label:'Cómo se midió', options:Object.values(BODY_METHODS), value:BODY_METHODS[m.method]},
+      {label:'Peso (kg)', value:txt(m.weight)}, {label:'Masa muscular (kg)', value:txt(m.muscle)}, {label:'Masa adiposa o grasa (kg)', value:txt(m.fat)}]});
+    if(!v) return;
+    const n = v.slice(2).map(goalNum);
+    m = {date:v[0], method:Object.keys(BODY_METHODS).find(k=>BODY_METHODS[k]===v[1]), weight:n[0], muscle:n[1], fat:n[2]};
+    const err = m.date>todayLocal() ? 'La fecha no puede ser futura'
+      : v.slice(2).some((s,i)=>s.trim() && !(n[i]>0)) ? 'Revisá los números'
+      : !(m.weight>=25 && m.weight<=300) ? 'Revisá el peso'
+      : m.muscle==null && m.fat==null ? 'Cargá la masa muscular o la adiposa'
+      : (m.muscle||0)+(m.fat||0)>=m.weight ? 'La masa muscular y la adiposa no pueden sumar más que el peso' : '';
+    if(!err) break;
+    showToast(err, 4000);
+  }
+  const k = m.date+'-'+m.method, before = bodyMap(uid)[key];
+  try { await saveBodyMeasures(uid, {...(key && key!==k ? {[key]:null} : {}), [k]:m}); }
+  catch(e) { console.error(e); showToast('No se pudo guardar'); return; }
+  let msg = '✓ Medición guardada';
+  // El peso del perfil sigue a la medición más nueva. Un informe viejo (más de 30 días) no lo toca:
+  // el perfil no guarda de cuándo es su peso y podría ser más reciente. Corregir otro dato de la medición tampoco.
+  const old = new Date(); old.setDate(old.getDate()-30);
+  if(m.weight!==before?.weight && m.date>=toLocalDateStr(old) && !bodyList(bodyMap(uid)).some(x=>x.date>m.date)) {
+    try {
+      await setDoc(doc(db,'users',uid==='self' ? S.user.uid : uid), {weight:m.weight}, {merge:true});
+      if(uid==='self') { if(S.userData) S.userData.weight = m.weight; } else applyAthleteBasic(uid, 'weight', m.weight);
+      msg += ` · peso del perfil: ${cmpFmt(m.weight,1)} kg`;
+    } catch(e) { console.warn('Peso del perfil', e); msg += ', pero no se pudo actualizar el peso del perfil'; }
+  }
+  renderMain(); showToast(msg, 4000);
+}
+function deleteBodyMeasure(uid, key) {
+  showConfirmModal({title:'Borrar medición', message:'Se borra la medición del '+rpDate(bodyMap(uid)[key].date)+'.', danger:true, confirmLabel:'Borrar', onConfirm: async ()=>{
+    try { await saveBodyMeasures(uid, {[key]:null}); renderMain(); showToast('Medición borrada'); } catch(e) { console.error(e); showToast('No se pudo borrar'); }
+  }});
+}
+function bodyCardHtml(uid) {
+  const list = bodyList(bodyMap(uid)), last = list[list.length-1], kg = v=>v==null ? '—' : cmpFmt(v,1)+' kg';
+  const tile = (label, key)=>{
+    const s = last ? list.filter(m=>m.method===last.method && m[key]!=null) : [], end = s[s.length-1], diff = s.length>1 ? end[key]-s[0][key] : null;
+    return `<div class="gl-it bc-it"><b>${label}</b><div class="bc-v">${kg(end?.[key])}</div>${diff!=null?`<small>${diff>0?'+':diff<0?'−':''}${cmpFmt(Math.abs(diff),1)} kg desde el ${rpDate(s[0].date)}</small>${sparklineSvg(s.map(m=>m[key]),'var(--accent-text)',120,34)}`:''}</div>`;
+  };
+  return `<section class="gl-card" id="body-card"><div class="gl-top"><span class="gl-k">Composición corporal</span></div>
+    ${last ? `<div class="gl-list bc-tiles">${tile('Masa muscular','muscle')}${tile('Masa adiposa','fat')}</div>
+    <div class="bc-list">${[...list].reverse().map(m=>{ const k=m.date+'-'+m.method; return `<div class="bc-row"><button class="bc-open" onclick="editBodyMeasure('${uid}','${k}')"><b>${rpDate(m.date)} · ${BODY_METHODS[m.method]||''}</b><span>${[['Peso',m.weight],['Músculo',m.muscle],['Adiposa',m.fat]].filter(x=>x[1]!=null).map(x=>x[0]+' '+cmpFmt(x[1],1)).join(' · ')} kg</span></button><button class="bc-del" onclick="deleteBodyMeasure('${uid}','${k}')" aria-label="Borrar la medición del ${rpDate(m.date)}">×</button></div>`; }).join('')}</div>` : '<div class="bc-empty">Sin mediciones cargadas.</div>'}
+    <div class="bc-acts"><label class="abtn abtn-p">Subir informe (PDF)<input type="file" accept="application/pdf,.pdf" hidden onchange="bodyPdfChosen(this,'${uid}')"></label><button class="abtn" onclick="editBodyMeasure('${uid}')">Cargar a mano</button></div></section>`;
+}
+window.readPdfItems = readPdfItems; window.parseInBody = parseInBody; window.bodyPdfChosen = bodyPdfChosen; window.editBodyMeasure = editBodyMeasure; window.deleteBodyMeasure = deleteBodyMeasure; window.bodyCardHtml = bodyCardHtml;
 const GOAL_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>';
 
 // Editor (atleta o profe): lista agrupada, hasta 4, con la meta de cada uno.
@@ -19551,7 +19739,7 @@ function renderGoalsEditor() {
     const g = sel(t.id), on = !!g, dis = !on && full;
     let extra = '';
     if(on && !t.manual && !t.fixedTarget) {
-      const cur = t.cur(c);
+      const cur = t.cur(c, g);
       extra = `<div class="ge-meta">Hoy <b>${goalFmt(cur,t.dec)}${cur!=null?' '+t.unit:''}</b> → meta <input type="text" inputmode="decimal" value="${esc(g.target??'')}" placeholder="—" onclick="event.stopPropagation()" oninput="setGoalField('${t.id}','target',this.value)"> ${t.unit}</div>`;
     } else if(on && t.date) extra = `<div class="ge-meta">Fecha <input type="date" value="${esc(g.date||'')}" onclick="event.stopPropagation()" onchange="setGoalField('${t.id}','date',this.value)"></div>`;
     else if(on && t.text) extra = `<div class="ge-meta"><input class="ge-txt" type="text" maxlength="60" value="${esc(g.text||'')}" placeholder="Escribilo acá" onclick="event.stopPropagation()" oninput="setGoalField('${t.id}','text',this.value)"></div>`;
@@ -19588,7 +19776,7 @@ function setGoalField(id, k, v) {
 function closeGoalsEditor() { S._goalsEdit = null; const o=document.getElementById('goals-overlay'); if(o) o.remove(); }
 async function saveGoals() {
   const st = S._goalsEdit; if(!st) return;
-  const list = st.list.map(g=>{ const t=GOAL_TYPES.find(x=>x.id===g.type)||{}; return {type:g.type, start:g.start??null, startDate:g.startDate||todayLocal(), target: t.manual ? null : (goalNum(g.target) ?? null), pct: t.manual ? (+g.pct||0) : null, date: t.date ? (g.date||null) : null, text: t.text ? String(g.text||'').trim().slice(0,60) : null}; });
+  const list = st.list.map(g=>{ const t=GOAL_TYPES.find(x=>x.id===g.type)||{}; return {type:g.type, start:g.start??null, startDate:g.startDate||todayLocal(), target: t.manual ? null : (goalNum(g.target) ?? null), pct: t.manual ? (+g.pct||0) : t.body && !goalNum(g.target) ? (g.pct??null) : null, date: t.date ? (g.date||null) : null, text: t.text ? String(g.text||'').trim().slice(0,60) : null}; });
   const uid = st.uid==='self' ? S.user?.uid : st.uid;
   if(!uid) return;
   try {
@@ -19698,7 +19886,7 @@ function renderAthleteHome() {
     <div class="page-subtitle">${new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})}</div>
     <div class="page-title home-hi"><span class="home-hi-n">¡Hola${S.userData?.name?', '+esc(S.userData.name.trim().split(/\s+/).slice(-1)[0]):''}!${S.userData?.photoUrl?`<img class="home-me" src="${S.userData.photoUrl}" alt="">`:''}</span>${streakChip}</div>
   </div>
-  <div class="home-cards">${hasTodayWellness?'':wellnessHero}${sessionCard}<div class="home-week">${weekStrip}</div>${hasTodayWellness?wellnessCard:''}${goalsCardHtml('self')}</div>
+  <div class="home-cards">${hasTodayWellness?'':wellnessHero}${sessionCard}<div class="home-week">${weekStrip}</div>${hasTodayWellness?wellnessCard:''}${goalsCardHtml('self')}${(S.goals||[]).some(g=>GOAL_TYPES.find(t=>t.id===g.type)?.body)||bodyList(S.bodyComp).length?bodyCardHtml('self'):''}</div>
 
   ${metrics?`<div class="wellness-card" style="margin-bottom:14px">
     <div class="wellness-title sec-head">Control de carga<button class="sec-more" id="home-stats-link" onclick="navMenu('stats')">Ver estadísticas</button></div>
